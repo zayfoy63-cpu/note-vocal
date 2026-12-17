@@ -103,6 +103,19 @@ td.bold{font-weight:600}
 .empty{text-align:center;padding:50px 20px;color:rgba(255,255,255,0.28);font-size:13px;line-height:1.6}
 .empty-icon{font-size:36px;margin-bottom:12px}
 .error-btn{margin-top:14px;display:inline-block;background:rgba(139,111,255,0.15);border:.5px solid rgba(139,111,255,0.35);border-radius:20px;padding:8px 18px;color:var(--accent2);font-size:13px;cursor:pointer}
+.graph-screen{display:none;padding:90px 20px 120px;text-align:center;color:#fff}
+.graph-screen.on{display:block}
+.graph-title{font-size:20px;font-weight:700;margin-bottom:8px}
+.graph-sub{font-size:13px;color:rgba(255,255,255,0.42);line-height:1.5;margin-bottom:22px}
+.btn-graph{width:100%;max-width:320px;padding:13px;background:linear-gradient(135deg,rgba(139,111,255,0.35),rgba(107,78,255,0.25));border:.5px solid rgba(139,111,255,0.5);border-radius:12px;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.btn-graph:disabled{opacity:.5}
+.gprog{display:none;max-width:320px;margin:20px auto 0}
+.gprog-bar{height:8px;background:rgba(255,255,255,0.08);border-radius:6px;overflow:hidden}
+.gprog-fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:6px;transition:width .4s}
+.gprog-txt{font-size:12px;color:rgba(255,255,255,0.5);margin-top:8px}
+.glist{max-width:420px;margin:24px auto 0;text-align:left}
+.grow{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:6px;background:rgba(255,255,255,0.05);border-radius:10px;font-size:13px}
+.grow span:last-child{color:var(--accent2)}
 .nav{position:fixed;bottom:0;left:0;right:0;background:rgba(22,18,48,0.97);border-top:.5px solid rgba(255,255,255,0.07);display:flex;padding:8px 0;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:20;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
 .ni{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;padding:2px 0;color:rgba(255,255,255,0.28);font-size:9px;font-weight:500;transition:color .15s}
 .ni.on{color:var(--accent2)}
@@ -261,6 +274,14 @@ td.bold{font-weight:600}
   </div>
 </div>
 
+<div class="graph-screen" id="graph-screen">
+  <div class="graph-title">Graphe de connaissance</div>
+  <div class="graph-sub">Regroupe tes notes par sous-thèmes pour préparer les liens entre elles.</div>
+  <button class="btn-graph" id="btn-graph" onclick="genererGraphe()">Générer les liens</button>
+  <div class="gprog" id="gprog"><div class="gprog-bar"><div class="gprog-fill" id="gprog-fill"></div></div><div class="gprog-txt" id="gprog-txt"></div></div>
+  <div class="glist" id="glist"></div>
+</div>
+
 <div class="nav">
   <div class="ni on" id="ni-notes" onclick="showNotes()">
     <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -274,12 +295,44 @@ td.bold{font-weight:600}
     <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     Export<div class="ni-dot"></div>
   </div>
+  <div class="ni" id="ni-graph" onclick="showGraph()">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="4" cy="6" r="2"/><circle cx="20" cy="6" r="2"/><circle cx="4" cy="18" r="2"/><circle cx="20" cy="18" r="2"/><line x1="5.5" y1="7.2" x2="9.8" y2="10.5"/><line x1="18.5" y1="7.2" x2="14.2" y2="10.5"/><line x1="5.5" y1="16.8" x2="9.8" y2="13.5"/><line x1="18.5" y1="16.8" x2="14.2" y2="13.5"/></svg>
+    Graphe<div class="ni-dot"></div>
+  </div>
 </div>
 
 <script>
 let allNotes=[],currentView='list',activeTheme='Tous';
 const TC={'Philosophie':['#A78BFA','rgba(139,92,246,0.15)','rgba(139,92,246,0.25)'],'Religion':['#818CF8','rgba(99,102,241,0.15)','rgba(99,102,241,0.2)'],'Psychologie':['#F472B6','rgba(244,114,182,0.12)','rgba(244,114,182,0.2)'],'Économie':['#34D399','rgba(16,185,129,0.12)','rgba(16,185,129,0.18)'],'Finance':['#2DD4BF','rgba(45,212,191,0.12)','rgba(45,212,191,0.18)'],'Histoire':['#FB923C','rgba(251,146,60,0.12)','rgba(251,146,60,0.18)'],'Sciences':['#60A5FA','rgba(96,165,250,0.12)','rgba(96,165,250,0.18)'],'Développement personnel':['#C084FC','rgba(192,132,252,0.12)','rgba(192,132,252,0.2)'],'Politique':['#F87171','rgba(248,113,113,0.12)','rgba(248,113,113,0.18)']};
 const TE={'Philosophie':'🏛','Religion':'☪️','Psychologie':'🧠','Économie':'📈','Finance':'💰','Histoire':'📜','Sciences':'🔬','Développement personnel':'🚀','Politique':'🏛'};
+const _MAIN_SEL=['.header','#stats','#content','#mic-fab','#import-fab','#photo-fab'];
+function _mainDisplay(show){_MAIN_SEL.forEach(q=>{const e=document.querySelector(q);if(e)e.style.display=show?'':'none'})}
+function showGraph(){setNav('graph');_mainDisplay(false);document.getElementById('graph-screen').classList.add('on');loadGraph()}
+async function loadGraph(){
+  try{
+    const d=await(await fetch('/api/graph')).json();
+    document.getElementById('glist').innerHTML=(d.graph||[]).map(r=>`<div class="grow"><span>Note ${esc(r.Note_ID)}</span><span>${esc(r.Sous_theme)}</span></div>`).join('');
+  }catch(e){}
+}
+async function genererGraphe(){
+  const btn=document.getElementById('btn-graph'),box=document.getElementById('gprog'),fill=document.getElementById('gprog-fill'),txt=document.getElementById('gprog-txt');
+  btn.disabled=true;box.style.display='block';fill.style.width='3%';txt.textContent='Démarrage…';
+  try{
+    const r=await(await fetch('/api/generer-graphe',{method:'POST'})).json();
+    if(!r.success)throw new Error(r.error||'Erreur');
+    while(true){
+      await new Promise(res=>setTimeout(res,1500));
+      const s=await(await fetch('/api/generer-graphe/status')).json();
+      const pct=s.total?Math.round(s.done/s.total*100):3;
+      fill.style.width=Math.max(pct,3)+'%';
+      txt.textContent=s.total?`${s.done} / ${s.total} notes (${pct}%)`:'Lecture des notes…';
+      if(s.error)throw new Error(s.error);
+      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓';break}
+    }
+    loadGraph();
+  }catch(e){txt.textContent='Erreur : '+e.message}
+  btn.disabled=false;
+}
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function tc(t){for(const[k,v]of Object.entries(TC))if(t&&t.includes(k))return v;return['#9CA3AF','rgba(156,163,175,0.1)','rgba(156,163,175,0.15)']}
 function te(t){for(const[k,v]of Object.entries(TE))if(t&&t.includes(k))return v;return'📝'}
@@ -381,7 +434,7 @@ function setTheme(t){activeTheme=t;buildTabs();render()}
 function setSource(s){activeSource=s;buildChips();render()}
 function onSearch(v){document.getElementById('search-clear').style.display=v?'flex':'none';render()}
 function clearSearch(){document.getElementById('search').value='';document.getElementById('search-clear').style.display='none';render()}
-function setNav(a){['notes','search','export'].forEach(n=>{document.getElementById('ni-'+n).classList.toggle('on',n===a)})}
+function setNav(a){['notes','search','export','graph'].forEach(n=>{document.getElementById('ni-'+n).classList.toggle('on',n===a)});if(a!=='graph'){document.getElementById('graph-screen').classList.remove('on');_mainDisplay(true)}}
 function focusSearch(){setNav('search');document.getElementById('search').focus()}
 function showNotes(){setNav('notes')}
 function openExportSheet(){setNav('export');document.getElementById('export-sub').textContent=`${filtered().length} note(s) seront exportées en PDF.`;document.getElementById('export-status').style.display='none';document.getElementById('export-overlay').classList.add('open')}
