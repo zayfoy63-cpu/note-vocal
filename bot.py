@@ -77,6 +77,110 @@ def update_row(row_index: int, note: dict):
 def delete_row(row_index: int):
     get_sheet().delete_rows(row_index)
 
+# ── Graphe de connaissance ────────────────────────────────────────────────────
+
+GRAPH_SHEET_NAME = "Graphe"
+GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien"]
+GRAPH_BATCH = 40
+graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False}
+graph_lock = threading.Lock()
+
+def _get_spreadsheet():
+    creds_dict = json.loads(os.environ["GOOGLE_CREDENTIALS"])
+    creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
+    return gspread.authorize(creds).open_by_key(os.environ["SPREADSHEET_ID"])
+
+def init_graph_sheet():
+    """Crée la feuille 'Graphe' si absente (avec ses en-têtes) et la retourne."""
+    ss = _get_spreadsheet()
+    try:
+        ws = ss.worksheet(GRAPH_SHEET_NAME)
+    except gspread.exceptions.WorksheetNotFound:
+        ws = ss.add_worksheet(title=GRAPH_SHEET_NAME, rows=1000, cols=len(GRAPH_COLONNES))
+    if ws.row_values(1) != GRAPH_COLONNES:
+        ws.update("A1:F1", [GRAPH_COLONNES])
+    return ws
+
+def get_graph_rows() -> list:
+    return init_graph_sheet().get_all_records()
+
+async def generer_sous_themes() -> dict:
+    """Propose un sous-thème par note (Gemini Flash), fusionne les doublons,
+    écrit le résultat dans la feuille Graphe. Retourne {note_id: sous_theme}.
+    Note_ID = numéro de ligne de la note dans la feuille principale."""
+    notes = await asyncio.to_thread(get_all_notes)
+    ws = await asyncio.to_thread(init_graph_sheet)
+    with graph_lock:
+        graph_job.update(total=len(notes), done=0)
+    resultat = {}
+    connus = []  # sous-thèmes déjà créés, fournis aux lots suivants pour éviter les doublons
+    for debut in range(0, len(notes), GRAPH_BATCH):
+        lot = notes[debut:debut + GRAPH_BATCH]
+        lignes = []
+        for i, n in enumerate(lot):
+            nid = debut + i + 2
+            lignes.append(
+                f"{nid} | {n.get('Thème', '')} | {n.get('Source', '')} | "
+                f"{(n.get('Donnée') or '')[:200]} | {(n.get('Explication') or '')[:200]}"
+            )
+        prompt = (
+            "Tu organises une base de notes de connaissance. Pour CHAQUE note ci-dessous "
+            "(format : id | thème | source | donnée | explication), propose un sous-thème court "
+            "(2 à 4 mots, en français) plus précis que le thème.\n"
+            "RÈGLES :\n"
+            "- Évite les doublons et quasi-synonymes : ne crée pas « Civilisation islamique » ET "
+            "« Islam classique », fusionne en un seul sous-thème.\n"
+            "- Réutilise EXACTEMENT un sous-thème existant quand il convient.\n"
+            f"- Sous-thèmes déjà existants : {json.dumps(connus, ensure_ascii=False)}\n"
+            "- Réponds UNIQUEMENT avec un objet JSON {\"id\": \"sous-thème\"} couvrant toutes les notes.\n\n"
+            + "\n".join(lignes)
+        )
+        mapping = {}
+        try:
+            response = await asyncio.wait_for(
+                asyncio.to_thread(client_gemini.models.generate_content,
+                                  model="gemini-2.5-flash", contents=prompt),
+                timeout=90,
+            )
+            match = re.search(r"\{.*\}", response.text.strip(), re.DOTALL)
+            if match:
+                mapping = json.loads(match.group())
+        except Exception as e:
+            print(f"⚠️ generer_sous_themes lot {debut}: {e}")
+        for i, n in enumerate(lot):
+            nid = debut + i + 2
+            st = str(mapping.get(str(nid), "")).strip() or (n.get("Thème") or "Autre")
+            resultat[nid] = st
+            if st not in connus:
+                connus.append(st)
+        with graph_lock:
+            graph_job["done"] = min(debut + len(lot), len(notes))
+    # Écriture : on conserve les colonnes de liens déjà présentes pour chaque Note_ID
+    existants = {}
+    for r in await asyncio.to_thread(ws.get_all_records):
+        existants[str(r.get("Note_ID"))] = r
+    rows = []
+    for nid, st in resultat.items():
+        e = existants.get(str(nid), {})
+        rows.append([nid, st, e.get("Concepts_cles", ""), e.get("Notes_liees", ""),
+                     e.get("Type_lien", ""), e.get("Raison_lien", "")])
+    def _ecrire():
+        ws.batch_clear(["A2:F"])
+        if rows:
+            ws.update(f"A2:F{len(rows) + 1}", rows)
+    await asyncio.to_thread(_ecrire)
+    return resultat
+
+def _run_graph_job():
+    try:
+        asyncio.run(generer_sous_themes())
+    except Exception as e:
+        with graph_lock:
+            graph_job["error"] = str(e)
+    finally:
+        with graph_lock:
+            graph_job.update(running=False, finished=True)
+
 # ── Flask API ─────────────────────────────────────────────────────────────────
 
 @flask_app.route("/")
@@ -515,6 +619,28 @@ def api_link_notes():
         return jsonify({"success": True, "liens_from": liens_from, "liens_to": liens_to})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+@flask_app.route("/api/graph")
+def api_graph():
+    try:
+        return jsonify({"success": True, "graph": get_graph_rows()})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@flask_app.route("/api/generer-graphe", methods=["POST"])
+def api_generer_graphe():
+    """Lance generer_sous_themes() en arrière-plan ; suivre via /api/generer-graphe/status."""
+    with graph_lock:
+        if graph_job["running"]:
+            return jsonify({"success": True, "already_running": True})
+        graph_job.update(running=True, finished=False, error=None, done=0, total=0)
+    threading.Thread(target=_run_graph_job, daemon=True).start()
+    return jsonify({"success": True, "started": True})
+
+@flask_app.route("/api/generer-graphe/status")
+def api_generer_graphe_status():
+    with graph_lock:
+        return jsonify({"success": True, **graph_job})
 
 def run_flask():
     port = int(os.environ.get("PORT", 8080))
