@@ -32,6 +32,57 @@ from reportlab.lib.units import cm
 client_gemini = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 flask_app = Flask(__name__, static_folder=".")
 
+# Modèle Gemini unique pour tout le bot. Variable d'env GEMINI_MODEL = choix forcé ;
+# sinon le premier candidat qui répond OK est retenu au démarrage (voir _resoudre_modele_gemini).
+GEMINI_CANDIDATS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or GEMINI_CANDIDATS[-1]
+_modele_force = bool(os.environ.get("GEMINI_MODEL", "").strip())
+_modele_resolu = _modele_force
+_modele_lock = threading.Lock()
+
+def _decrire_erreur_gemini(e: Exception) -> str:
+    """Message complet : code HTTP, statut et message de l'API (ClientError/ServerError), + indice lisible."""
+    code = getattr(e, "code", None)
+    status = getattr(e, "status", None)
+    msg = getattr(e, "message", None) or str(e)
+    out = f"{type(e).__name__} code={code} status={status} message={msg}"
+    if code == 429 or status == "RESOURCE_EXHAUSTED":
+        out = "quota épuisé (429) — " + out
+    elif code == 403 or status == "PERMISSION_DENIED":
+        out = "clé API invalide ou non autorisée (403) — " + out
+    elif code == 404 or status == "NOT_FOUND":
+        out = f"modèle introuvable (404) — " + out
+    elif code == 401 or (code == 400 and "API key" in str(msg)):
+        out = "clé API invalide (" + str(code) + ") — " + out
+    return out
+
+def _tester_modele(modele: str) -> str:
+    """Appel minimal sur un modèle. Retourne 'OK' ou le message d'erreur complet."""
+    try:
+        client_gemini.models.generate_content(
+            model=modele, contents="Réponds OK.",
+            config=types.GenerateContentConfig(max_output_tokens=16))
+        return "OK"
+    except Exception as e:
+        return _decrire_erreur_gemini(e)
+
+def _resoudre_modele_gemini() -> str:
+    """Si GEMINI_MODEL n'est pas imposé : teste les candidats dans l'ordre et garde le premier OK."""
+    global GEMINI_MODEL, _modele_resolu
+    with _modele_lock:
+        if _modele_resolu:
+            return GEMINI_MODEL
+        for m in GEMINI_CANDIDATS:
+            res = _tester_modele(m)
+            print(f"🔎 Gemini {m} : {res}")
+            if res == "OK":
+                GEMINI_MODEL = m
+                _modele_resolu = True
+                break
+        else:
+            print(f"❌ Aucun modèle Gemini candidat ne répond ; conservé : {GEMINI_MODEL}")
+        return GEMINI_MODEL
+
 ATTENTE_CORRECTION = 1
 COLONNES = ["Thème", "Source", "Référence", "Donnée", "Explication", "Traduction FR", "Lien", "Notes liées"]
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -84,8 +135,6 @@ GRAPH_SHEET_NAME = "Graphe"
 GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien"]
 GRAPH_BATCH = 40
 graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": []}
-# Modèles essayés dans l'ordre pour le graphe (surcharge : variable d'env GEMINI_GRAPH_MODEL, séparée par des virgules)
-GRAPH_MODELS = [m.strip() for m in os.environ.get("GEMINI_GRAPH_MODEL", "gemini-3.5-flash-lite,gemini-2.5-flash").split(",") if m.strip()]
 graph_lock = threading.Lock()
 
 def _get_spreadsheet():
@@ -153,6 +202,7 @@ async def generer_sous_themes() -> dict:
     Note_ID = numéro de ligne de la note dans la feuille principale."""
     notes = await asyncio.to_thread(get_all_notes)
     ws = await asyncio.to_thread(init_graph_sheet)
+    await asyncio.to_thread(_resoudre_modele_gemini)
     with graph_lock:
         graph_job.update(total=len(notes), done=0)
     resultat = {}
@@ -189,21 +239,21 @@ async def generer_sous_themes() -> dict:
         mapping = {}
         brut_txt = ""
         cause = None
-        for modele in GRAPH_MODELS:
-            try:
-                response = await asyncio.wait_for(
-                    asyncio.to_thread(client_gemini.models.generate_content,
-                                      model=modele, contents=prompt),
-                    timeout=90,
-                )
-                brut_txt = response.text or ""
-                print(f"🧩 generer_sous_themes lot {debut} modèle={modele} réponse brute ({len(brut_txt)} car.) :\n{brut_txt[:1500]}")
-                mapping = _normaliser_mapping(_parser_json_gemini(brut_txt))
-                cause = None if mapping else "réponse Gemini invalide"
-                break
-            except Exception as e:
-                cause = f"erreur Gemini ({modele}: {type(e).__name__})"
-                print(f"⚠️ generer_sous_themes lot {debut} modèle={modele}\n{traceback.format_exc()}")
+        modele = GEMINI_MODEL
+        try:
+            response = await asyncio.wait_for(
+                asyncio.to_thread(client_gemini.models.generate_content,
+                                  model=modele, contents=prompt),
+                timeout=90,
+            )
+            brut_txt = response.text or ""
+            print(f"🧩 generer_sous_themes lot {debut} modèle={modele} réponse brute ({len(brut_txt)} car.) :\n{brut_txt[:1500]}")
+            mapping = _normaliser_mapping(_parser_json_gemini(brut_txt))
+            cause = None if mapping else f"réponse Gemini invalide ({modele})"
+        except Exception as e:
+            detail = _decrire_erreur_gemini(e)
+            cause = f"erreur Gemini avec {modele} : {detail[:400]}"
+            print(f"⚠️ generer_sous_themes lot {debut} modèle={modele} : {detail}\n{traceback.format_exc()}")
         print(f"🧩 generer_sous_themes lot {debut} mapping normalisé ({len(mapping)}/{len(lot)}) : "
               f"{json.dumps(mapping, ensure_ascii=False)[:1500]}")
         nb_secours = 0
@@ -402,7 +452,7 @@ async def _pipeline_vocal(audio_data: bytes, mime_type: str) -> dict:
         resp = await asyncio.wait_for(
             asyncio.to_thread(
                 client_gemini.models.generate_content,
-                model="gemini-2.5-flash",
+                model=GEMINI_MODEL,
                 contents=[
                     types.Part.from_bytes(data=audio_data, mime_type=mime_type),
                     "Transcris exactement ce message vocal en gardant la langue originale "
@@ -531,7 +581,7 @@ async def _pipeline_photo(img_data: bytes, mime_type: str) -> dict:
         response = await asyncio.wait_for(
             asyncio.to_thread(
                 client_gemini.models.generate_content,
-                model="gemini-2.5-flash",
+                model=GEMINI_MODEL,
                 contents=[
                     types.Part.from_bytes(data=img_data, mime_type=mime_type),
                     prompt_texte,
@@ -619,7 +669,7 @@ async def _pipeline_multi_photo(img_list: list) -> dict:
         response = await asyncio.wait_for(
             asyncio.to_thread(
                 client_gemini.models.generate_content,
-                model="gemini-2.5-flash",
+                model=GEMINI_MODEL,
                 contents=contents,
             ),
             timeout=60,
@@ -717,6 +767,21 @@ def api_generer_graphe_status():
     with graph_lock:
         return jsonify({"success": True, **graph_job})
 
+@flask_app.route("/api/gemini-check")
+def api_gemini_check():
+    """Diagnostic : modèles acceptant generateContent + appel de test sur chaque candidat."""
+    out = {"success": True, "modele_actif": GEMINI_MODEL, "modele_force_par_env": _modele_force}
+    try:
+        out["modeles_generateContent"] = sorted(
+            (m.name or "").removeprefix("models/")
+            for m in client_gemini.models.list()
+            if "generateContent" in (m.supported_actions or []))
+    except Exception as e:
+        out["modeles_generateContent"] = None
+        out["erreur_list"] = _decrire_erreur_gemini(e)
+    out["candidats"] = {m: _tester_modele(m) for m in GEMINI_CANDIDATS}
+    return jsonify(out)
+
 def run_flask():
     port = int(os.environ.get("PORT", 8080))
     flask_app.run(host="0.0.0.0", port=port, debug=False)
@@ -735,7 +800,7 @@ async def lire_isbn_gemini(image_bytes: bytes) -> str | None:
         response = await asyncio.wait_for(
             asyncio.to_thread(
                 client_gemini.models.generate_content,
-                model="gemini-2.5-flash",
+                model=GEMINI_MODEL,
                 contents=[
                     types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
                     prompt,
@@ -868,7 +933,7 @@ async def transcrire(file_path: str) -> str:
     response = await asyncio.wait_for(
         asyncio.to_thread(
             client_gemini.models.generate_content,
-            model="gemini-2.5-flash",
+            model=GEMINI_MODEL,
             contents=[
                 types.Part.from_bytes(data=audio_data, mime_type="audio/ogg"),
                 "Transcris exactement ce message vocal en gardant la langue originale "
@@ -899,7 +964,7 @@ async def detecter_intention(texte: str) -> dict:
     )
     try:
         response = await asyncio.wait_for(
-            asyncio.to_thread(client_gemini.models.generate_content, model="gemini-2.5-flash", contents=prompt),
+            asyncio.to_thread(client_gemini.models.generate_content, model=GEMINI_MODEL, contents=prompt),
             timeout=30,
         )
         match = re.search(r"\{.*\}", response.text.strip(), re.DOTALL)
@@ -939,7 +1004,7 @@ Regles:
 Texte : {texte}"""
     try:
         response = await asyncio.wait_for(
-            asyncio.to_thread(client_gemini.models.generate_content, model="gemini-2.5-flash", contents=prompt),
+            asyncio.to_thread(client_gemini.models.generate_content, model=GEMINI_MODEL, contents=prompt),
             timeout=30,
         )
         match = re.search(r"\{.*\}", response.text.strip(), re.DOTALL)
@@ -957,7 +1022,7 @@ async def traduire_fr(texte: str) -> str:
         response = await asyncio.wait_for(
             asyncio.to_thread(
                 client_gemini.models.generate_content,
-                model="gemini-2.5-flash",
+                model=GEMINI_MODEL,
                 contents=f"Traduis ce texte en français. Réponds uniquement avec la traduction :\n\n{texte}"
             ),
             timeout=30,
@@ -1407,6 +1472,7 @@ async def callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ── Lancement ─────────────────────────────────────────────────────────────────
 
 def main():
+    threading.Thread(target=_resoudre_modele_gemini, daemon=True).start()
     t = threading.Thread(target=run_flask, daemon=True)
     t.start()
     app = Application.builder().token(os.environ["TELEGRAM_TOKEN"]).build()
