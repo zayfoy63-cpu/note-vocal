@@ -7,11 +7,13 @@ import io
 import traceback
 import asyncio
 import difflib
+import unicodedata
 import urllib.request
 import urllib.parse
 import urllib.error
 
 
+import numpy as np
 from flask import Flask, jsonify, send_from_directory, make_response, request
 from google import genai
 from google.genai import types
@@ -366,6 +368,252 @@ def _run_graph_job():
     finally:
         with graph_lock:
             graph_job.update(running=False, finished=True)
+
+# ── Liens entre notes (étape 2) ───────────────────────────────────────────────
+
+LIENS_SHEET_NAME = "Liens"
+LIENS_COLONNES = ["Note_A", "Note_B", "Type", "Raison", "Force"]
+LIENS_VOISINS = 5          # voisines gardées par note
+LIENS_SEUIL = float(os.environ.get("LIENS_SEUIL", "0.65"))  # similarité cosinus minimale pour proposer une paire
+LIENS_BATCH = 20           # paires par appel Gemini
+EMBED_BATCH = 50           # textes par appel d'embeddings
+EMBED_CANDIDATS = ["gemini-embedding-2", "gemini-embedding-001"]
+liens_job = {"running": False, "done": 0, "total": 0, "phase": "", "error": None,
+             "finished": False, "warnings": [], "liens": 0}
+liens_lock = threading.Lock()
+_embed_modele = os.environ.get("EMBEDDING_MODEL", "").strip()
+
+def init_liens_sheet():
+    """Crée la feuille 'Liens' si absente (avec ses en-têtes) et la retourne."""
+    ss = _get_spreadsheet()
+    try:
+        ws = ss.worksheet(LIENS_SHEET_NAME)
+    except gspread.exceptions.WorksheetNotFound:
+        ws = ss.add_worksheet(title=LIENS_SHEET_NAME, rows=1000, cols=len(LIENS_COLONNES))
+    if ws.row_values(1) != LIENS_COLONNES:
+        ws.update("A1:E1", [LIENS_COLONNES])
+    return ws
+
+def get_liens_rows() -> list:
+    return init_liens_sheet().get_all_records()
+
+_ARABE_DECOR = re.compile("[\u064B-\u065F\u0670\u0640\u06D6-\u06ED]")  # voyelles brèves, tatwil, signes coraniques
+
+def _texte_embedding(theme, sous_theme, donnee, explication) -> str:
+    """Thème + Sous_theme + Donnée + Explication ; Unicode NFKC, arabe sans diacritiques/tatwil, tronqué."""
+    t = " | ".join(x for x in (_txt(theme), _txt(sous_theme), _txt(donnee), _txt(explication)) if x)
+    t = unicodedata.normalize("NFKC", t)
+    t = _ARABE_DECOR.sub("", t)
+    t = re.sub(r"[\u0622\u0623\u0625]", "\u0627", t)  # آ أ إ -> ا
+    return re.sub(r"\s+", " ", t).strip()[:2000]
+
+def _modeles_embedding() -> list:
+    """Modèles d'embeddings à essayer : EMBEDDING_MODEL, sinon ceux de models.list() qui acceptent embedContent."""
+    if os.environ.get("EMBEDDING_MODEL", "").strip():
+        return [os.environ["EMBEDDING_MODEL"].strip()]
+    dispo = []
+    try:
+        dispo = [(m.name or "").removeprefix("models/") for m in client_gemini.models.list()
+                 if "embedContent" in (m.supported_actions or [])]
+    except Exception as e:
+        print(f"⚠️ liste des modèles d'embeddings : {_decrire_erreur_gemini(e)}")
+    print(f"🔗 modèles embedContent disponibles : {dispo}")
+    ordre = [m for m in EMBED_CANDIDATS if m in dispo] + [m for m in dispo if m not in EMBED_CANDIDATS]
+    return ordre or EMBED_CANDIDATS
+
+def _embedder(textes: list) -> list:
+    """Embeddings d'une liste de textes (par lots). Essaie les modèles dans l'ordre, mémorise celui qui marche."""
+    global _embed_modele
+    candidats = [_embed_modele] if _embed_modele else _modeles_embedding()
+    derniere = None
+    for modele in candidats:
+        try:
+            out = []
+            for i in range(0, len(textes), EMBED_BATCH):
+                r = client_gemini.models.embed_content(model=modele, contents=textes[i:i + EMBED_BATCH])
+                out.extend([list(e.values) for e in r.embeddings])
+            if len(out) != len(textes):
+                raise ValueError(f"{len(out)} embeddings reçus pour {len(textes)} textes")
+            _embed_modele = modele
+            print(f"🔗 embeddings OK avec {modele} ({len(out)} textes)")
+            return out
+        except Exception as e:
+            derniere = e
+            print(f"⚠️ embeddings avec {modele} : {_decrire_erreur_gemini(e)}")
+    raise RuntimeError(f"embeddings impossibles : {_decrire_erreur_gemini(derniere)}")
+
+def _paires_voisines(vecs: dict, k=LIENS_VOISINS, seuil=None) -> dict:
+    """{note_id: vecteur} -> {(a, b): similarité} avec a < b : k plus proches voisines par note, sim >= seuil, sans doublon A-B/B-A."""
+    seuil = LIENS_SEUIL if seuil is None else seuil
+    ids = list(vecs)
+    if len(ids) < 2:
+        return {}
+    M = np.array([vecs[i] for i in ids], dtype=np.float32)
+    norms = np.linalg.norm(M, axis=1, keepdims=True)
+    M = M / np.where(norms == 0, 1, norms)
+    kk = min(k, len(ids) - 1)
+    paires = {}
+    for r, a in enumerate(ids):
+        sims = M @ M[r]
+        sims[r] = -2.0
+        for c in np.argpartition(-sims, kk - 1)[:kk]:
+            if sims[c] >= seuil:
+                cle = (min(a, ids[c]), max(a, ids[c]))
+                paires[cle] = max(paires.get(cle, -1.0), float(sims[c]))
+    return dict(sorted(paires.items()))
+
+def _vers_bool(v) -> bool:
+    if isinstance(v, str):
+        return v.strip().lower() in ("true", "vrai", "oui", "yes", "1")
+    return bool(v)
+
+def _normaliser_liens(brut) -> dict:
+    """Réponse Gemini -> {str(num_paire): {"type","raison","force"}} pour les seules paires avec un lien réel.
+    Accepte {"3": {...}}, {"paires": {...}}, [{"id": 3, ...}], clés "Paire 3" ; type normalisé, force bornée 1-5."""
+    items = []
+    if isinstance(brut, dict):
+        if len(brut) == 1:
+            k, v = next(iter(brut.items()))
+            if isinstance(v, (dict, list)) and not re.search(r"\d", str(k)):  # enveloppe {"liens": ...}
+                return _normaliser_liens(v)
+        items = [(k, v) for k, v in brut.items() if isinstance(v, dict)]
+    elif isinstance(brut, list):
+        for it in brut:
+            if isinstance(it, dict):
+                k = next((it[c] for c in ("id", "paire", "pair", "p", "num") if c in it), None)
+                if k is not None:
+                    items.append((k, it))
+    out = {}
+    for k, it in items:
+        m = re.search(r"\d+", str(k))
+        if not m:
+            continue
+        lien = next((it[c] for c in ("lien", "link", "lien_reel", "lien_réel", "related") if c in it), False)
+        if not _vers_bool(lien):
+            continue
+        t = _txt(it.get("type", "")).lower()
+        typ = "opposé" if re.search(r"oppos|contradi|contrair|contre", t) else "similaire"
+        raison = _txt(it.get("raison", it.get("reason", "")))[:300]
+        if not raison:
+            continue
+        try:
+            force = max(1, min(5, int(round(float(it.get("force", 3))))))
+        except (TypeError, ValueError):
+            force = 3
+        out[str(int(m.group()))] = {"type": typ, "raison": raison, "force": force}
+    return out
+
+def _resume_note(n: dict, st: str) -> str:
+    return (f"[{_txt(n.get('Thème'))} / {st or '?'}] {_txt(n.get('Source'))} — "
+            f"{_txt(n.get('Donnée'))[:300]} || {_txt(n.get('Explication'))[:300]}")
+
+async def generer_liens() -> list:
+    """Embeddings -> 5 voisines par note -> jugement par lots (Gemini) -> feuille 'Liens' (remplacée)."""
+    def maj(**kw):
+        with liens_lock:
+            liens_job.update(kw)
+    def warn(msg):
+        print(f"⚠️ generer_liens : {msg}")
+        with liens_lock:
+            liens_job["warnings"].append(msg)
+
+    maj(phase="Lecture des notes…")
+    notes = await asyncio.to_thread(get_all_notes)
+    graphe = await asyncio.to_thread(get_graph_rows)
+    sous_themes = {int(re.sub(r"\.0+$", "", _txt(r.get("Note_ID"))) or 0): _txt(r.get("Sous_theme"))
+                   for r in graphe if re.fullmatch(r"\d+(\.0+)?", _txt(r.get("Note_ID")))}
+    ws = await asyncio.to_thread(init_liens_sheet)
+    if not sous_themes:
+        warn("feuille Graphe vide : lance d'abord « Générer les sous-thèmes » (les liens seront moins précis)")
+
+    # 1. embeddings (Note_ID = numéro de ligne, comme dans la feuille Graphe)
+    ids, textes = [], []
+    for i, n in enumerate(notes):
+        nid = i + 2
+        t = _texte_embedding(n.get("Thème"), sous_themes.get(nid, ""), n.get("Donnée"), n.get("Explication"))
+        if t:
+            ids.append(nid)
+            textes.append(t)
+    maj(phase=f"Embeddings de {len(ids)} notes…", total=0, done=0)
+    vecs_liste = await asyncio.to_thread(_embedder, textes)
+    vecs = dict(zip(ids, vecs_liste))
+
+    # 2. paires candidates
+    paires = await asyncio.to_thread(_paires_voisines, vecs)
+    liste = list(paires)
+    print(f"🔗 generer_liens : {len(ids)} notes, {len(liste)} paires candidates (seuil {LIENS_SEUIL})")
+    maj(phase="Analyse des paires…", total=len(liste), done=0)
+
+    # 3. jugement par lots
+    resultats, lots_ok = [], 0
+    nb_lots = (len(liste) + LIENS_BATCH - 1) // LIENS_BATCH
+    for debut in range(0, len(liste), LIENS_BATCH):
+        lot = liste[debut:debut + LIENS_BATCH]
+        num_lot = debut // LIENS_BATCH + 1
+        blocs = []
+        for j, (a, b) in enumerate(lot):
+            na, nb_ = notes[a - 2], notes[b - 2]
+            blocs.append(f"Paire {debut + j + 1}\n  A : {_resume_note(na, sous_themes.get(a, ''))}\n  B : {_resume_note(nb_, sous_themes.get(b, ''))}")
+        prompt = (
+            "Tu relies des notes de connaissance. Pour CHAQUE paire (A, B) ci-dessous, décide s'il existe un lien RÉEL : "
+            "même idée, même sujet précis, ou idées/auteurs qui se contredisent. Un simple thème large en commun ne suffit pas : "
+            "dans ce cas \"lien\" vaut false.\n"
+            "Pour chaque lien réel :\n"
+            "- \"type\" : \"similaire\" ou \"opposé\" (opposé = deux auteurs ou idées qui se contredisent) ;\n"
+            "- \"raison\" : UNE phrase en français ;\n"
+            "- \"force\" : entier de 1 (lien faible) à 5 (lien très fort).\n"
+            "Réponds UNIQUEMENT avec un objet JSON dont les clés sont les numéros de paire, par exemple "
+            "{\"1\": {\"lien\": true, \"type\": \"similaire\", \"raison\": \"…\", \"force\": 4}, \"2\": {\"lien\": false}}, "
+            "couvrant toutes les paires.\n\n" + "\n".join(blocs)
+        )
+        print(f"🔗 lot {num_lot}/{nb_lots} prompt ({len(prompt)} car.) :\n{prompt[:500]}")
+        try:
+            response = await asyncio.wait_for(
+                asyncio.to_thread(client_gemini.models.generate_content, model=GEMINI_MODEL, contents=prompt),
+                timeout=120)
+            brut_txt = response.text or ""
+            print(f"🔗 lot {num_lot} réponse brute :\n{brut_txt[:1500]}")
+            brut = _parser_json_gemini(brut_txt) if ("{" in brut_txt or "[" in brut_txt) else None
+            if not isinstance(brut, (dict, list)):
+                raise ValueError("la réponse n'est pas du JSON")
+            juges = _normaliser_liens(brut)
+            print(f"🔗 lot {num_lot} : {len(juges)} lien(s) réel(s) sur {len(lot)} paires")
+            lots_ok += 1
+            for j, (a, b) in enumerate(lot):
+                r = juges.get(str(debut + j + 1))
+                if r:
+                    resultats.append([a, b, r["type"], r["raison"], r["force"]])
+            if not juges and len(lot) > 3:
+                warn(f"lot {num_lot} : aucune paire retenue sur {len(lot)} (réponse vide ou sans lien réel)")
+        except Exception as e:
+            detail = _decrire_erreur_gemini(e) if hasattr(e, "code") else f"{type(e).__name__}: {e}"
+            warn(f"lot {num_lot}/{nb_lots} : réponse Gemini invalide ou erreur ({detail[:300]}), {len(lot)} paires ignorées")
+            print(traceback.format_exc())
+        maj(done=min(debut + len(lot), len(liste)), liens=len(resultats))
+
+    # 4. écriture (remplace l'existant ; si TOUS les lots ont échoué on garde les anciens liens)
+    if nb_lots and lots_ok == 0:
+        warn("tous les lots ont échoué : les liens existants sont conservés")
+        return []
+    resultats.sort(key=lambda r: (-r[4], r[0], r[1]))
+    def _ecrire():
+        ws.batch_clear(["A2:E"])
+        if resultats:
+            ws.update(f"A2:E{len(resultats) + 1}", resultats)
+    await asyncio.to_thread(_ecrire)
+    maj(liens=len(resultats), phase="Terminé")
+    return resultats
+
+def _run_liens_job():
+    try:
+        asyncio.run(generer_liens())
+    except Exception as e:
+        print(f"❌ generer_liens\n{traceback.format_exc()}")
+        with liens_lock:
+            liens_job["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        with liens_lock:
+            liens_job.update(running=False, finished=True)
 
 # ── Flask API ─────────────────────────────────────────────────────────────────
 
@@ -827,6 +1075,28 @@ def api_generer_graphe():
 def api_generer_graphe_status():
     with graph_lock:
         return jsonify({"success": True, **graph_job})
+
+@flask_app.route("/api/generer-liens", methods=["POST"])
+def api_generer_liens():
+    """Lance generer_liens() en arrière-plan ; suivre via /api/generer-liens/status."""
+    with liens_lock:
+        if liens_job["running"]:
+            return jsonify({"success": True, "already_running": True})
+        liens_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], liens=0, phase="Démarrage…")
+    threading.Thread(target=_run_liens_job, daemon=True).start()
+    return jsonify({"success": True, "started": True})
+
+@flask_app.route("/api/generer-liens/status")
+def api_generer_liens_status():
+    with liens_lock:
+        return jsonify({"success": True, **liens_job})
+
+@flask_app.route("/api/liens")
+def api_liens():
+    try:
+        return jsonify({"success": True, "liens": get_liens_rows()})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 @flask_app.route("/api/gemini-check")
 def api_gemini_check():

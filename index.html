@@ -114,6 +114,15 @@ td.bold{font-weight:600}
 .gprog-fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:6px;transition:width .4s}
 .gprog-txt{font-size:12px;color:rgba(255,255,255,0.5);margin-top:8px}
 .glist{max-width:420px;margin:24px auto 0;text-align:left}
+.btn-graph2{margin-top:12px;background:linear-gradient(135deg,rgba(52,211,153,0.28),rgba(16,185,129,0.18));border-color:rgba(52,211,153,0.45)}
+.lres{max-width:420px;margin:18px auto 0;text-align:left}
+.lres-h{font-size:13px;font-weight:600;color:#fff;margin-bottom:8px;text-align:center}
+.lrow{padding:10px 12px;margin-bottom:6px;background:rgba(255,255,255,0.05);border-radius:10px;font-size:12.5px;line-height:1.45}
+.lrow-top{display:flex;justify-content:space-between;gap:8px;font-weight:600;font-size:13px}
+.lrow-sub{color:rgba(255,255,255,0.4);font-size:11.5px;margin-top:2px}
+.lt{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;margin-right:6px}
+.lt-sim{color:#34D399;background:rgba(52,211,153,0.14)}
+.lt-opp{color:#F87171;background:rgba(248,113,113,0.14)}
 .gwarn{display:none;max-width:320px;margin:10px auto 0;text-align:left;font-size:12px;line-height:1.5;color:#FBBF24;background:rgba(251,191,36,0.08);border:.5px solid rgba(251,191,36,0.3);border-radius:10px;padding:8px 12px}
 .gwarn div+div{margin-top:4px}
 .gmore{display:block;margin:6px auto 0;padding:10px 20px;background:rgba(139,111,255,0.15);border:.5px solid rgba(139,111,255,0.35);border-radius:20px;color:var(--accent2);font-size:13px;cursor:pointer}
@@ -280,7 +289,11 @@ td.bold{font-weight:600}
 <div class="graph-screen" id="graph-screen">
   <div class="graph-title">Graphe de connaissance</div>
   <div class="graph-sub">Regroupe tes notes par sous-thèmes pour préparer les liens entre elles.</div>
-  <button class="btn-graph" id="btn-graph" onclick="genererGraphe()">Générer les liens</button>
+  <button class="btn-graph" id="btn-graph" onclick="genererGraphe()">Générer les sous-thèmes</button>
+  <button class="btn-graph btn-graph2" id="btn-liens" onclick="genererLiens()">Relier les notes</button>
+  <div class="gprog" id="lprog"><div class="gprog-bar"><div class="gprog-fill" id="lprog-fill"></div></div><div class="gprog-txt" id="lprog-txt"></div></div>
+  <div class="gwarn" id="lwarn"></div>
+  <div class="lres" id="lres"></div>
   <div class="gprog" id="gprog"><div class="gprog-bar"><div class="gprog-fill" id="gprog-fill"></div></div><div class="gprog-txt" id="gprog-txt"></div></div>
   <div class="gwarn" id="gwarn"></div>
   <div class="glist" id="glist"></div>
@@ -312,7 +325,7 @@ const TC={'Philosophie':['#A78BFA','rgba(139,92,246,0.15)','rgba(139,92,246,0.25
 const TE={'Philosophie':'🏛','Religion':'☪️','Psychologie':'🧠','Économie':'📈','Finance':'💰','Histoire':'📜','Sciences':'🔬','Développement personnel':'🚀','Politique':'🏛'};
 const _MAIN_SEL=['.header','#stats','#content','#mic-fab','#import-fab','#photo-fab'];
 function _mainDisplay(show){_MAIN_SEL.forEach(q=>{const e=document.querySelector(q);if(e)e.style.display=show?'':'none'})}
-function showGraph(){setNav('graph');_mainDisplay(false);document.getElementById('graph-screen').classList.add('on');loadGraph()}
+function showGraph(){setNav('graph');_mainDisplay(false);document.getElementById('graph-screen').classList.add('on');loadGraph();loadLiens()}
 const GRAPH_PAGE=30;let graphRows=[],graphShown=0;
 function renderGraphRows(){
   const l=document.getElementById('glist'),m=document.getElementById('gmore');
@@ -322,8 +335,8 @@ function renderGraphRows(){
   if(reste>0)m.textContent=`Voir plus (${reste})`;
 }
 function voirPlusGraphe(){graphShown=Math.min(graphShown+GRAPH_PAGE,graphRows.length);renderGraphRows()}
-function showGraphWarnings(w){
-  const e=document.getElementById('gwarn');
+function showGraphWarnings(w,id){
+  const e=document.getElementById(id||'gwarn');
   e.innerHTML=(w||[]).map(x=>`<div>⚠️ ${esc(x)}</div>`).join('');
   e.style.display=(w&&w.length)?'block':'none';
 }
@@ -332,6 +345,42 @@ async function loadGraph(){
     const d=await(await fetch('/api/graph')).json();
     graphRows=d.graph||[];graphShown=Math.min(GRAPH_PAGE,graphRows.length);renderGraphRows();
   }catch(e){}
+}
+function noteLabel(id){
+  const n=allNotes[Number(id)-2];
+  return n?`Note ${id} · ${cardTitle(n).substring(0,40)}`:`Note ${id}`;
+}
+function renderLiens(liens){
+  const box=document.getElementById('lres');
+  if(!liens||!liens.length){box.innerHTML='';return}
+  const top=[...liens].sort((a,b)=>Number(b.Force)-Number(a.Force)).slice(0,10);
+  box.innerHTML=`<div class="lres-h">${liens.length} lien${liens.length>1?'s':''} trouvé${liens.length>1?'s':''} · les ${top.length} plus forts</div>`+top.map(l=>{
+    const opp=String(l.Type).startsWith('opp');
+    return`<div class="lrow"><div class="lrow-top"><span>${esc(noteLabel(l.Note_A))} ↔ ${esc(noteLabel(l.Note_B))}</span><span>${'★'.repeat(Number(l.Force)||0)}</span></div><div class="lrow-sub"><span class="lt ${opp?'lt-opp':'lt-sim'}">${esc(l.Type)}</span>${esc(l.Raison)}</div></div>`;
+  }).join('');
+}
+async function loadLiens(){
+  try{const d=await(await fetch('/api/liens')).json();if(d.success)renderLiens(d.liens)}catch(e){}
+}
+async function genererLiens(){
+  const btn=document.getElementById('btn-liens'),box=document.getElementById('lprog'),fill=document.getElementById('lprog-fill'),txt=document.getElementById('lprog-txt');
+  btn.disabled=true;box.style.display='block';fill.style.width='3%';txt.textContent='Démarrage…';showGraphWarnings([],'lwarn');
+  try{
+    const r=await(await fetch('/api/generer-liens',{method:'POST'})).json();
+    if(!r.success)throw new Error(r.error||'Erreur');
+    while(true){
+      await new Promise(res=>setTimeout(res,1500));
+      const s=await(await fetch('/api/generer-liens/status')).json();
+      const pct=s.total?Math.round(s.done/s.total*100):3;
+      fill.style.width=Math.max(pct,3)+'%';
+      txt.textContent=s.total?`${s.done} / ${s.total} paires (${pct}%) · ${s.liens} lien(s)`:(s.phase||'Préparation…');
+      showGraphWarnings(s.warnings,'lwarn');
+      if(s.error)throw new Error(s.error);
+      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent=`Terminé ✓ · ${s.liens} lien(s) trouvé(s)`;break}
+    }
+    await loadLiens();
+  }catch(e){txt.textContent='Erreur : '+e.message}
+  btn.disabled=false;
 }
 async function genererGraphe(){
   const btn=document.getElementById('btn-graph'),box=document.getElementById('gprog'),fill=document.getElementById('gprog-fill'),txt=document.getElementById('gprog-txt');
