@@ -83,7 +83,9 @@ def delete_row(row_index: int):
 GRAPH_SHEET_NAME = "Graphe"
 GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien"]
 GRAPH_BATCH = 40
-graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False}
+graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": []}
+# Modèles essayés dans l'ordre pour le graphe (surcharge : variable d'env GEMINI_GRAPH_MODEL, séparée par des virgules)
+GRAPH_MODELS = [m.strip() for m in os.environ.get("GEMINI_GRAPH_MODEL", "gemini-3.5-flash-lite,gemini-2.5-flash").split(",") if m.strip()]
 graph_lock = threading.Lock()
 
 def _get_spreadsheet():
@@ -109,14 +111,24 @@ def _txt(v) -> str:
     """Valeur de cellule -> str. get_all_records() renvoie des int/float pour les cellules numériques."""
     return "" if v is None else str(v).strip()
 
+def _cle_id(k) -> str:
+    """'Note 2', 'note_2', '2.0', 2 -> '2'. Sinon la clé nettoyée telle quelle."""
+    k = _txt(k)
+    m = re.fullmatch(r"(?:note|id|n°|#)?[\s_:#-]*(\d+)(?:\.0+)?", k, flags=re.IGNORECASE)
+    return m.group(1) if m else k
+
 def _normaliser_mapping(brut) -> dict:
     """Réponse Gemini -> {str(note_id): str(sous_theme)}.
-    Accepte un dict {id: st} ou une liste d'objets [{"id":..,"sous_theme":..}] ; ignore les entrées invalides."""
+    Accepte {id: st}, {"sous_themes": {id: st}}, ou [{"id":..,"sous_theme":..}] ; clés "Note 2" -> "2" ; ignore les entrées invalides."""
     out = {}
     if isinstance(brut, dict):
+        if len(brut) == 1:  # enveloppe {"sous_themes": {...}} ou {"result": [...]}
+            unique = next(iter(brut.values()))
+            if isinstance(unique, (dict, list)):
+                return _normaliser_mapping(unique)
         for k, v in brut.items():
             if isinstance(v, str) and v.strip():
-                out[_txt(k)] = v.strip()
+                out[_cle_id(k)] = v.strip()
     elif isinstance(brut, list):
         for item in brut:
             if not isinstance(item, dict):
@@ -124,9 +136,8 @@ def _normaliser_mapping(brut) -> dict:
             k = next((item[c] for c in ("id", "note_id", "Note_ID", "ID") if c in item), None)
             v = next((item[c] for c in ("sous_theme", "sous-theme", "Sous_theme", "sous_thème", "theme") if c in item), None)
             if k is not None and isinstance(v, str) and v.strip():
-                out[_txt(k)] = v.strip()
-    # clés cohérentes : "12", "12.0" -> "12"
-    return {(_txt(int(float(k))) if re.fullmatch(r"\d+(\.0+)?", k) else k): v for k, v in out.items()}
+                out[_cle_id(k)] = v.strip()
+    return out
 
 def _parser_json_gemini(texte: str):
     texte = re.sub(r"^```(?:json)?|```$", "", texte.strip(), flags=re.MULTILINE).strip()
@@ -161,35 +172,57 @@ async def generer_sous_themes() -> dict:
         prompt = (
             "Tu organises une base de notes de connaissance. Pour CHAQUE note ci-dessous "
             "(format : id | thème | source | donnée | explication), propose un sous-thème court "
-            "(2 à 4 mots, en français) plus précis que le thème.\n"
+            "(2 à 4 mots, en français) PLUS PRÉCIS que le thème.\n"
             "RÈGLES :\n"
+            "- Le sous-thème ne doit JAMAIS être le thème lui-même ni un synonyme du thème. "
+            "Exemples : thème Histoire -> « Conquête du Maghreb », « Califat abbasside » ; "
+            "thème Sciences -> « Astronomie arabe », « Neurosciences » ; jamais « Histoire » ou « Sciences ».\n"
             "- Évite les doublons et quasi-synonymes : ne crée pas « Civilisation islamique » ET "
             "« Islam classique », fusionne en un seul sous-thème.\n"
             "- Réutilise EXACTEMENT un sous-thème existant quand il convient.\n"
             f"- Sous-thèmes déjà existants : {json.dumps(connus, ensure_ascii=False)}\n"
-            "- Réponds UNIQUEMENT avec un objet JSON {\"id\": \"sous-thème\"} couvrant toutes les notes.\n\n"
+            "- Réponds UNIQUEMENT avec un objet JSON plat {\"<id>\": \"sous-thème\"} où <id> est le numéro "
+            "exact de la première colonne (ex : {\"2\": \"Conquête du Maghreb\"}), couvrant toutes les notes.\n\n"
             + "\n".join(lignes)
         )
+        print(f"🧩 generer_sous_themes lot {debut} prompt ({len(prompt)} car.) :\n{prompt[:500]}")
         mapping = {}
-        try:
-            response = await asyncio.wait_for(
-                asyncio.to_thread(client_gemini.models.generate_content,
-                                  model="gemini-2.5-flash", contents=prompt),
-                timeout=90,
-            )
-            mapping = _normaliser_mapping(_parser_json_gemini(response.text))
-        except Exception:
-            print(f"⚠️ generer_sous_themes lot {debut}\n{traceback.format_exc()}")
+        brut_txt = ""
+        cause = None
+        for modele in GRAPH_MODELS:
+            try:
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(client_gemini.models.generate_content,
+                                      model=modele, contents=prompt),
+                    timeout=90,
+                )
+                brut_txt = response.text or ""
+                print(f"🧩 generer_sous_themes lot {debut} modèle={modele} réponse brute ({len(brut_txt)} car.) :\n{brut_txt[:1500]}")
+                mapping = _normaliser_mapping(_parser_json_gemini(brut_txt))
+                cause = None if mapping else "réponse Gemini invalide"
+                break
+            except Exception as e:
+                cause = f"erreur Gemini ({modele}: {type(e).__name__})"
+                print(f"⚠️ generer_sous_themes lot {debut} modèle={modele}\n{traceback.format_exc()}")
+        print(f"🧩 generer_sous_themes lot {debut} mapping normalisé ({len(mapping)}/{len(lot)}) : "
+              f"{json.dumps(mapping, ensure_ascii=False)[:1500]}")
+        nb_secours = 0
         for i, n in enumerate(lot):
             nid = debut + i + 2
-            try:
-                st = mapping.get(str(nid)) or _txt(n.get("Thème")) or "Autre"
-            except Exception:
-                print(f"⚠️ generer_sous_themes note {nid}\n{traceback.format_exc()}")
-                st = "Autre"
+            theme = _txt(n.get("Thème")) or "Autre"
+            st = mapping.get(str(nid), "")
+            if not st or st.casefold() == theme.casefold():  # absent ou identique au thème -> secours
+                st = theme
+                nb_secours += 1
             resultat[nid] = st
             if st not in connus:
                 connus.append(st)
+        print(f"🧩 generer_sous_themes lot {debut} : {nb_secours} note(s) en secours sur {len(lot)}")
+        if nb_secours:
+            raison = cause or "sous-thèmes manquants ou identiques au thème"
+            with graph_lock:
+                graph_job["warnings"].append(
+                    f"lot {debut // GRAPH_BATCH + 1} : {raison}, secours utilisé pour {nb_secours} notes")
         with graph_lock:
             graph_job["done"] = min(debut + len(lot), len(notes))
     # Écriture : on conserve les colonnes de liens déjà présentes pour chaque Note_ID
@@ -675,7 +708,7 @@ def api_generer_graphe():
     with graph_lock:
         if graph_job["running"]:
             return jsonify({"success": True, "already_running": True})
-        graph_job.update(running=True, finished=False, error=None, done=0, total=0)
+        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[])
     threading.Thread(target=_run_graph_job, daemon=True).start()
     return jsonify({"success": True, "started": True})
 
