@@ -136,7 +136,7 @@ def delete_row(row_index: int):
 GRAPH_SHEET_NAME = "Graphe"
 GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien"]
 GRAPH_BATCH = 40
-graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": []}
+graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": [], "phase": ""}
 graph_lock = threading.Lock()
 
 def _get_spreadsheet():
@@ -255,112 +255,184 @@ async def _fusionner_sous_themes(resultat: dict) -> dict:
     print(f"🧩 table de fusion appliquée ({len(table)}) : {json.dumps(table, ensure_ascii=False)}")
     return table
 
-async def generer_sous_themes() -> dict:
-    """Propose un sous-thème par note (Gemini Flash), fusionne les doublons,
-    écrit le résultat dans la feuille Graphe. Retourne {note_id: sous_theme}.
-    Note_ID = numéro de ligne de la note dans la feuille principale."""
+SOUS_THEMES_SHEET_NAME = "Sous_themes"
+SOUS_THEMES_COLONNES = ["Nom", "Theme_principal", "Nb_notes"]
+
+def init_sous_themes_sheet():
+    """Crée la feuille 'Sous_themes' (liste officielle) si absente, avec ses en-têtes, et la retourne."""
+    ss = _get_spreadsheet()
+    try:
+        ws = ss.worksheet(SOUS_THEMES_SHEET_NAME)
+    except gspread.exceptions.WorksheetNotFound:
+        ws = ss.add_worksheet(title=SOUS_THEMES_SHEET_NAME, rows=500, cols=len(SOUS_THEMES_COLONNES))
+    if ws.row_values(1) != SOUS_THEMES_COLONNES:
+        ws.update("A1:C1", [SOUS_THEMES_COLONNES])
+    return ws
+
+def _cle_nom(nom: str) -> str:
+    """Clé de comparaison : sans accents, casse, ponctuation ni espaces multiples."""
+    n = unicodedata.normalize("NFKD", _txt(nom))
+    n = "".join(c for c in n if not unicodedata.combining(c)).casefold()
+    return re.sub(r"[\W_]+", " ", n).strip()
+
+def _aligner_sur_officiel(nom: str, par_cle: dict) -> str:
+    """Si `nom` ne diffère d'un nom officiel que par la casse/les accents/une lettre (pluriel...), renvoie le nom officiel."""
+    k = _cle_nom(nom)
+    if k in par_cle:
+        return par_cle[k]
+    for k2, orig in par_cle.items():
+        if difflib.SequenceMatcher(None, k, k2).ratio() >= 0.9:
+            return orig
+    return nom
+
+def _lignes_sous_themes(classement: dict, notes: list) -> list:
+    """[[Nom, Theme_principal, Nb_notes]] depuis {note_id: sous_theme}, trié par nombre de notes décroissant."""
+    compte, themes = {}, {}
+    for nid, st in classement.items():
+        compte[st] = compte.get(st, 0) + 1
+        th = _txt(notes[nid - 2].get("Thème")) if 0 <= nid - 2 < len(notes) else ""
+        d = themes.setdefault(st, {})
+        d[th or "Autre"] = d.get(th or "Autre", 0) + 1
+    return [[st, max(themes[st], key=themes[st].get), c]
+            for st, c in sorted(compte.items(), key=lambda x: (-x[1], x[0]))]
+
+def _ecrire_feuilles_graphe(ws, ws_st, classement: dict, notes: list, existants: dict):
+    """Réécrit Graphe (en conservant les colonnes de liens existantes) et Sous_themes (nombre de notes à jour)."""
+    rows = []
+    for nid in sorted(classement):
+        e = existants.get(str(nid), {})
+        rows.append([nid, classement[nid], _txt(e.get("Concepts_cles")), _txt(e.get("Notes_liees")),
+                     _txt(e.get("Type_lien")), _txt(e.get("Raison_lien"))])
+    ws.batch_clear(["A2:F"])
+    if rows:
+        ws.update(f"A2:F{len(rows) + 1}", rows)
+    lignes = _lignes_sous_themes(classement, notes)
+    ws_st.batch_clear(["A2:C"])
+    if lignes:
+        ws_st.update(f"A2:C{len(lignes) + 1}", lignes)
+
+async def generer_sous_themes(force: bool = False) -> dict:
+    """Classe en sous-thèmes les notes qui n'en ont pas encore (Gemini), en réutilisant la liste officielle
+    (feuille Sous_themes), puis fusionne les quasi-doublons. Les notes déjà classées ne sont recalculées que si force=True.
+    Écrit Graphe et Sous_themes. Retourne {note_id: sous_theme}. Note_ID = numéro de ligne dans la feuille principale."""
     notes = await asyncio.to_thread(get_all_notes)
     ws = await asyncio.to_thread(init_graph_sheet)
+    ws_st = await asyncio.to_thread(init_sous_themes_sheet)
     await asyncio.to_thread(_resoudre_modele_gemini)
+    lignes_graphe = await asyncio.to_thread(ws.get_all_records)
+    lignes_officiel = await asyncio.to_thread(ws_st.get_all_records)
+    existants = {_txt(r.get("Note_ID")): r for r in lignes_graphe}
+
+    # Notes déjà classées (un sous-thème vide ou égal au thème = ancien secours, donc à refaire)
+    classement = {}
+    for r in lignes_graphe:
+        m = re.fullmatch(r"(\d+)(?:\.0+)?", _txt(r.get("Note_ID")))
+        st = _txt(r.get("Sous_theme"))
+        if not m or not st:
+            continue
+        nid = int(m.group(1))
+        if not (2 <= nid < len(notes) + 2):  # note supprimée
+            continue
+        if st.casefold() == (_txt(notes[nid - 2].get("Thème")) or "Autre").casefold():
+            continue
+        classement[nid] = st
+    if force:
+        classement = {}
+    a_faire = [(i + 2, n) for i, n in enumerate(notes) if (i + 2) not in classement]
+
+    # Liste officielle : feuille Sous_themes + sous-thèmes déjà présents dans Graphe
+    officiels = [_txt(r.get("Nom")) for r in lignes_officiel if _txt(r.get("Nom"))]
+    for st in classement.values():
+        if st not in officiels:
+            officiels.append(st)
+    print(f"🧩 generer_sous_themes : {len(a_faire)} note(s) à classer sur {len(notes)} "
+          f"(force={force}), {len(officiels)} sous-thèmes officiels")
     with graph_lock:
-        graph_job.update(total=len(notes), done=0)
-    resultat = {}
-    connus = []  # sous-thèmes déjà créés, fournis aux lots suivants pour éviter les doublons
-    for debut in range(0, len(notes), GRAPH_BATCH):
-        lot = notes[debut:debut + GRAPH_BATCH]
-        lignes = []
-        for i, n in enumerate(lot):
-            nid = debut + i + 2
-            try:
-                lignes.append(
-                    f"{nid} | {_txt(n.get('Thème'))} | {_txt(n.get('Source'))} | "
-                    f"{_txt(n.get('Donnée'))[:200]} | {_txt(n.get('Explication'))[:200]}"
-                )
-            except Exception:
-                print(f"⚠️ generer_sous_themes: note {nid} illisible\n{traceback.format_exc()}")
+        graph_job.update(total=len(a_faire), done=0,
+                         phase="Classement des nouvelles notes…" if a_faire else "Aucune nouvelle note à classer")
+
+    for debut in range(0, len(a_faire), GRAPH_BATCH):
+        lot = a_faire[debut:debut + GRAPH_BATCH]
+        num_lot = debut // GRAPH_BATCH + 1
+        lignes = [
+            f"{nid} | {_txt(n.get('Thème'))} | {_txt(n.get('Source'))} | "
+            f"{_txt(n.get('Donnée'))[:200]} | {_txt(n.get('Explication'))[:200]}"
+            for nid, n in lot
+        ]
         prompt = (
             "Tu organises une base de notes de connaissance. Pour CHAQUE note ci-dessous "
-            "(format : id | thème | source | donnée | explication), propose un sous-thème court "
+            "(format : id | thème | source | donnée | explication), choisis un sous-thème court "
             "(2 à 4 mots, en français) PLUS PRÉCIS que le thème.\n"
             "RÈGLES :\n"
             "- Le sous-thème ne doit JAMAIS être le thème lui-même ni un synonyme du thème. "
             "Exemples : thème Histoire -> « Conquête du Maghreb », « Califat abbasside » ; "
             "thème Sciences -> « Astronomie arabe », « Neurosciences » ; jamais « Histoire » ou « Sciences ».\n"
-            "- Évite les doublons et quasi-synonymes : ne crée pas « Civilisation islamique » ET "
-            "« Islam classique », fusionne en un seul sous-thème.\n"
-            "- Réutilise EXACTEMENT un sous-thème existant quand il convient.\n"
-            f"- Sous-thèmes déjà existants : {json.dumps(connus, ensure_ascii=False)}\n"
+            "- Une LISTE OFFICIELLE de sous-thèmes existe (ci-dessous). Réutilise EXACTEMENT un sous-thème de cette liste "
+            "dès qu'il convient. Ne crée un nouveau sous-thème que si AUCUN ne convient, et ne crée JAMAIS un nom proche "
+            "d'un nom existant (mêmes mots-clés, singulier/pluriel, synonyme : « Jurisprudence rituelle » si « Jurisprudence islamique » existe).\n"
+            f"- Liste officielle : {json.dumps(officiels, ensure_ascii=False)}\n"
             "- Réponds UNIQUEMENT avec un objet JSON plat {\"<id>\": \"sous-thème\"} où <id> est le numéro "
             "exact de la première colonne (ex : {\"2\": \"Conquête du Maghreb\"}), couvrant toutes les notes.\n\n"
             + "\n".join(lignes)
         )
-        print(f"🧩 generer_sous_themes lot {debut} prompt ({len(prompt)} car.) :\n{prompt[:500]}")
-        mapping = {}
-        brut_txt = ""
-        cause = None
-        modele = GEMINI_MODEL
+        print(f"🧩 generer_sous_themes lot {num_lot} prompt ({len(prompt)} car.) :\n{prompt[:500]}")
+        mapping, cause, modele = {}, None, GEMINI_MODEL
         try:
             response = await asyncio.wait_for(
-                asyncio.to_thread(client_gemini.models.generate_content,
-                                  model=modele, contents=prompt),
+                asyncio.to_thread(client_gemini.models.generate_content, model=modele, contents=prompt),
                 timeout=90,
             )
             brut_txt = response.text or ""
-            print(f"🧩 generer_sous_themes lot {debut} modèle={modele} réponse brute ({len(brut_txt)} car.) :\n{brut_txt[:1500]}")
+            print(f"🧩 generer_sous_themes lot {num_lot} modèle={modele} réponse brute ({len(brut_txt)} car.) :\n{brut_txt[:1500]}")
             mapping = _normaliser_mapping(_parser_json_gemini(brut_txt))
             cause = None if mapping else f"réponse Gemini invalide ({modele})"
         except Exception as e:
             detail = _decrire_erreur_gemini(e)
             cause = f"erreur Gemini avec {modele} : {detail[:400]}"
-            print(f"⚠️ generer_sous_themes lot {debut} modèle={modele} : {detail}\n{traceback.format_exc()}")
-        print(f"🧩 generer_sous_themes lot {debut} mapping normalisé ({len(mapping)}/{len(lot)}) : "
+            print(f"⚠️ generer_sous_themes lot {num_lot} modèle={modele} : {detail}\n{traceback.format_exc()}")
+        print(f"🧩 generer_sous_themes lot {num_lot} mapping normalisé ({len(mapping)}/{len(lot)}) : "
               f"{json.dumps(mapping, ensure_ascii=False)[:1500]}")
-        nb_secours = 0
-        for i, n in enumerate(lot):
-            nid = debut + i + 2
+        par_cle = {_cle_nom(o): o for o in officiels}
+        nb_ignorees = 0
+        for nid, n in lot:
             theme = _txt(n.get("Thème")) or "Autre"
             st = mapping.get(str(nid), "")
-            if not st or st.casefold() == theme.casefold():  # absent ou identique au thème -> secours
-                st = theme
-                nb_secours += 1
-            resultat[nid] = st
-            if st not in connus:
-                connus.append(st)
-        print(f"🧩 generer_sous_themes lot {debut} : {nb_secours} note(s) en secours sur {len(lot)}")
-        if nb_secours:
+            if st:
+                st = _aligner_sur_officiel(st, par_cle)
+            if not st or st.casefold() == theme.casefold():
+                nb_ignorees += 1  # pas de sous-thème enregistré : la note sera retraitée à la prochaine génération
+                continue
+            classement[nid] = st
+            if st not in officiels:
+                officiels.append(st)
+                par_cle[_cle_nom(st)] = st
+        print(f"🧩 generer_sous_themes lot {num_lot} : {nb_ignorees} note(s) non classée(s) sur {len(lot)}")
+        if nb_ignorees:
             raison = cause or "sous-thèmes manquants ou identiques au thème"
             with graph_lock:
                 graph_job["warnings"].append(
-                    f"lot {debut // GRAPH_BATCH + 1} : {raison}, secours utilisé pour {nb_secours} notes")
+                    f"lot {num_lot} : {raison}, {nb_ignorees} notes non classées (retraitées à la prochaine génération)")
+        try:  # après chaque lot : Graphe + Sous_themes (nouveaux noms, Nb_notes) à jour
+            await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)
+        except Exception as e:
+            print(f"⚠️ écriture feuilles lot {num_lot}\n{traceback.format_exc()}")
+            with graph_lock:
+                graph_job["warnings"].append(f"lot {num_lot} : écriture dans Google Sheets impossible ({type(e).__name__}: {e})")
         with graph_lock:
-            graph_job["done"] = min(debut + len(lot), len(notes))
-    # Passe de fusion des quasi-doublons (appliquée à toutes les lignes avant l'écriture dans la feuille Graphe)
-    table = await _fusionner_sous_themes(resultat)
-    if table:
-        resultat = {nid: table.get(st, st) for nid, st in resultat.items()}
-    # Écriture : on conserve les colonnes de liens déjà présentes pour chaque Note_ID
-    existants = {}
-    for r in await asyncio.to_thread(ws.get_all_records):
-        existants[_txt(r.get("Note_ID"))] = r
-    rows = []
-    for nid, st in resultat.items():
-        try:
-            e = existants.get(str(nid), {})
-            rows.append([nid, st, _txt(e.get("Concepts_cles")), _txt(e.get("Notes_liees")),
-                         _txt(e.get("Type_lien")), _txt(e.get("Raison_lien"))])
-        except Exception:
-            print(f"⚠️ generer_sous_themes écriture note {nid}\n{traceback.format_exc()}")
-            rows.append([nid, st, "", "", "", ""])
-    def _ecrire():
-        ws.batch_clear(["A2:F"])
-        if rows:
-            ws.update(f"A2:F{len(rows) + 1}", rows)
-    await asyncio.to_thread(_ecrire)
-    return resultat
+            graph_job["done"] = min(debut + len(lot), len(a_faire))
 
-def _run_graph_job():
+    # Passe de fusion des quasi-doublons : appliquée à Graphe et Sous_themes (les anciens noms disparaissent)
+    with graph_lock:
+        graph_job["phase"] = "Fusion des quasi-doublons…"
+    table = await _fusionner_sous_themes(classement)
+    if table:
+        classement = {nid: table.get(st, st) for nid, st in classement.items()}
+    await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)
+    return classement
+
+def _run_graph_job(force: bool = False):
     try:
-        asyncio.run(generer_sous_themes())
+        asyncio.run(generer_sous_themes(force=force))
     except Exception as e:
         print(f"❌ generer_sous_themes\n{traceback.format_exc()}")
         with graph_lock:
@@ -1063,12 +1135,14 @@ def api_graph():
 
 @flask_app.route("/api/generer-graphe", methods=["POST"])
 def api_generer_graphe():
-    """Lance generer_sous_themes() en arrière-plan ; suivre via /api/generer-graphe/status."""
+    """Lance generer_sous_themes() en arrière-plan ; suivre via /api/generer-graphe/status.
+    Par défaut seules les notes sans sous-thème sont traitées ; ?force=1 reclasse toutes les notes."""
     with graph_lock:
         if graph_job["running"]:
             return jsonify({"success": True, "already_running": True})
-        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[])
-    threading.Thread(target=_run_graph_job, daemon=True).start()
+        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], phase="Lecture des notes…")
+    force = request.args.get("force", "").lower() in ("1", "true", "oui")
+    threading.Thread(target=_run_graph_job, args=(force,), daemon=True).start()
     return jsonify({"success": True, "started": True})
 
 @flask_app.route("/api/generer-graphe/status")

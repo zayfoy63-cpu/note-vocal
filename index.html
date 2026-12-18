@@ -348,7 +348,7 @@ async function loadGraph(){
 }
 function noteLabel(id){
   const n=allNotes[Number(id)-2];
-  return n?`Note ${id} · ${cardTitle(n).substring(0,40)}`:`Note ${id}`;
+  return n?`Note ${id} · ${coupe(titreComplet(n),40)}`:`Note ${id}`;
 }
 function renderLiens(liens){
   const box=document.getElementById('lres');
@@ -393,7 +393,7 @@ async function genererGraphe(){
       const s=await(await fetch('/api/generer-graphe/status')).json();
       const pct=s.total?Math.round(s.done/s.total*100):3;
       fill.style.width=Math.max(pct,3)+'%';
-      txt.textContent=s.total?`${s.done} / ${s.total} notes (${pct}%)`:'Lecture des notes…';
+      txt.textContent=s.total?`${s.done} / ${s.total} notes (${pct}%)`:(s.phase||'Lecture des notes…');
       showGraphWarnings(s.warnings);
       if(s.error)throw new Error(s.error);
       if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓';break}
@@ -407,11 +407,19 @@ function tc(t){for(const[k,v]of Object.entries(TC))if(t&&t.includes(k))return v;
 function te(t){for(const[k,v]of Object.entries(TE))if(t&&t.includes(k))return v;return'📝'}
 function badge(t){const[c,bg,bd]=tc(t);return`<span class="badge" style="color:${c};background:${bg};border:.5px solid ${bd}">${esc(t)||'Autre'}</span>`}
 function stype(s){if(!s)return'Autre';return s.split(':')[0].trim()||'Autre'}
-function cardTitle(n){
-  const donnee=n['Donnée']||'';
-  const raw=/[؀-ۿ]/.test(donnee)?(n['Explication']||donnee):donnee;
-  return raw.length>60?raw.substring(0,60)+'…':raw;
+function coupe(s,max){
+  const c=Array.from(String(s||'').trim());
+  if(c.length<=max)return c.join('');
+  let t=c.slice(0,max).join('');
+  const i=t.lastIndexOf(' ');
+  if(i>max*0.4)t=t.slice(0,i);  // coupe sur un espace, jamais en plein mot
+  return t.replace(/[\s,;:.\-–—'’(]+$/,'')+'…';
 }
+function titreComplet(n){
+  const donnee=n['Donnée']||'';
+  return /[؀-ۿ]/.test(donnee)?(n['Explication']||donnee):donnee;
+}
+function cardTitle(n){const raw=titreComplet(n);return raw.length>60?raw.substring(0,60)+'…':raw}  // inchangé : sert de clé pour les notes liées
 async function loadNotes(){
   document.getElementById('content').innerHTML='<div class="loading"><div class="spinner"></div><div class="loading-txt">Chargement des notes…</div></div>';
   try{
