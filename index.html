@@ -319,7 +319,7 @@ function renderGraphRows(){
   l.innerHTML=graphRows.slice(0,graphShown).map(r=>`<div class="grow"><span>Note ${esc(r.Note_ID)}</span><span>${esc(r.Sous_theme)}</span></div>`).join('');
   const reste=graphRows.length-graphShown;
   m.style.display=reste>0?'block':'none';
-  if(reste>0)m.textContent=`Voir plus (${Math.min(GRAPH_PAGE,reste)} sur ${reste} restantes)`;
+  if(reste>0)m.textContent=`Voir plus (${reste})`;
 }
 function voirPlusGraphe(){graphShown=Math.min(graphShown+GRAPH_PAGE,graphRows.length);renderGraphRows()}
 function showGraphWarnings(w){

@@ -196,6 +196,63 @@ def _parser_json_gemini(texte: str):
         m = re.search(r"(\{.*\}|\[.*\])", texte, re.DOTALL)
         return json.loads(m.group()) if m else {}
 
+def _resoudre_fusion(brut, existants: set) -> dict:
+    """Valide la table {ancien: final} : uniquement des noms existants, chaînes résolues, identités ignorées."""
+    if not isinstance(brut, dict):
+        return {}
+    table = {_txt(k): _txt(v) for k, v in brut.items()
+             if isinstance(v, str) and _txt(k) in existants and _txt(v) in existants}
+    final = {}
+    for ancien in table:
+        cible, vus = ancien, set()
+        while cible in table and cible not in vus:  # A->B, B->C => A->C ; boucle = on s'arrête
+            vus.add(cible)
+            cible = table[cible]
+        if cible != ancien and cible in existants:
+            final[ancien] = cible
+    return final
+
+async def _fusionner_sous_themes(resultat: dict) -> dict:
+    """Passe de fusion des quasi-doublons. Retourne la table appliquée {ancien: final} ({} si rien/échec)."""
+    compte = {}
+    for st in resultat.values():
+        compte[st] = compte.get(st, 0) + 1
+    if len(compte) < 2:
+        return {}
+    liste = [{"nom": n, "notes": c} for n, c in sorted(compte.items(), key=lambda x: (-x[1], x[0]))]
+    prompt = (
+        "Voici les sous-thèmes d'une base de notes, avec leur nombre de notes.\n"
+        "Regroupe UNIQUEMENT les quasi-doublons (même sujet, formulation différente), par exemple "
+        "« Jurisprudence rituelle » et « Jurisprudence islamique », ou « Inventions islamiques » et « Sciences islamiques ».\n"
+        "RÈGLES :\n"
+        "- Le nom final est le plus clair et le plus utilisé parmi les noms regroupés, et doit être l'un des noms de la liste.\n"
+        "- Ne fusionne PAS des sujets réellement différents.\n"
+        "- Réponds UNIQUEMENT avec un objet JSON {\"ancien_nom\": \"nom_final\"} contenant seulement les noms à renommer "
+        "({} s'il n'y a rien à fusionner).\n\n"
+        + json.dumps(liste, ensure_ascii=False)
+    )
+    print(f"🧩 fusion sous-thèmes : {len(compte)} distincts, prompt :\n{prompt[:500]}")
+    modele = GEMINI_MODEL
+    try:
+        response = await asyncio.wait_for(
+            asyncio.to_thread(client_gemini.models.generate_content, model=modele, contents=prompt),
+            timeout=90,
+        )
+        brut_txt = response.text or ""
+        print(f"🧩 fusion réponse brute :\n{brut_txt[:1500]}")
+        brut = _parser_json_gemini(brut_txt) if "{" in brut_txt else None
+        if not isinstance(brut, dict):
+            raise ValueError("la réponse n'est pas un objet JSON")
+        table = _resoudre_fusion(brut, set(compte))
+    except Exception as e:
+        detail = _decrire_erreur_gemini(e) if hasattr(e, "code") else f"{type(e).__name__}: {e}"
+        print(f"⚠️ fusion sous-thèmes échouée, sous-thèmes conservés : {detail}\n{traceback.format_exc()}")
+        with graph_lock:
+            graph_job["warnings"].append(f"fusion des sous-thèmes : réponse Gemini invalide ou erreur ({detail[:300]}), sous-thèmes conservés")
+        return {}
+    print(f"🧩 table de fusion appliquée ({len(table)}) : {json.dumps(table, ensure_ascii=False)}")
+    return table
+
 async def generer_sous_themes() -> dict:
     """Propose un sous-thème par note (Gemini Flash), fusionne les doublons,
     écrit le résultat dans la feuille Graphe. Retourne {note_id: sous_theme}.
@@ -275,6 +332,10 @@ async def generer_sous_themes() -> dict:
                     f"lot {debut // GRAPH_BATCH + 1} : {raison}, secours utilisé pour {nb_secours} notes")
         with graph_lock:
             graph_job["done"] = min(debut + len(lot), len(notes))
+    # Passe de fusion des quasi-doublons (appliquée à toutes les lignes avant l'écriture dans la feuille Graphe)
+    table = await _fusionner_sous_themes(resultat)
+    if table:
+        resultat = {nid: table.get(st, st) for nid, st in resultat.items()}
     # Écriture : on conserve les colonnes de liens déjà présentes pour chaque Note_ID
     existants = {}
     for r in await asyncio.to_thread(ws.get_all_records):
