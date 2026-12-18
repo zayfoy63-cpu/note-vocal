@@ -4,6 +4,7 @@ import re
 import tempfile
 import threading
 import io
+import traceback
 import asyncio
 import difflib
 import urllib.request
@@ -104,6 +105,37 @@ def init_graph_sheet():
 def get_graph_rows() -> list:
     return init_graph_sheet().get_all_records()
 
+def _txt(v) -> str:
+    """Valeur de cellule -> str. get_all_records() renvoie des int/float pour les cellules numériques."""
+    return "" if v is None else str(v).strip()
+
+def _normaliser_mapping(brut) -> dict:
+    """Réponse Gemini -> {str(note_id): str(sous_theme)}.
+    Accepte un dict {id: st} ou une liste d'objets [{"id":..,"sous_theme":..}] ; ignore les entrées invalides."""
+    out = {}
+    if isinstance(brut, dict):
+        for k, v in brut.items():
+            if isinstance(v, str) and v.strip():
+                out[_txt(k)] = v.strip()
+    elif isinstance(brut, list):
+        for item in brut:
+            if not isinstance(item, dict):
+                continue
+            k = next((item[c] for c in ("id", "note_id", "Note_ID", "ID") if c in item), None)
+            v = next((item[c] for c in ("sous_theme", "sous-theme", "Sous_theme", "sous_thème", "theme") if c in item), None)
+            if k is not None and isinstance(v, str) and v.strip():
+                out[_txt(k)] = v.strip()
+    # clés cohérentes : "12", "12.0" -> "12"
+    return {(_txt(int(float(k))) if re.fullmatch(r"\d+(\.0+)?", k) else k): v for k, v in out.items()}
+
+def _parser_json_gemini(texte: str):
+    texte = re.sub(r"^```(?:json)?|```$", "", texte.strip(), flags=re.MULTILINE).strip()
+    try:
+        return json.loads(texte)
+    except Exception:
+        m = re.search(r"(\{.*\}|\[.*\])", texte, re.DOTALL)
+        return json.loads(m.group()) if m else {}
+
 async def generer_sous_themes() -> dict:
     """Propose un sous-thème par note (Gemini Flash), fusionne les doublons,
     écrit le résultat dans la feuille Graphe. Retourne {note_id: sous_theme}.
@@ -119,10 +151,13 @@ async def generer_sous_themes() -> dict:
         lignes = []
         for i, n in enumerate(lot):
             nid = debut + i + 2
-            lignes.append(
-                f"{nid} | {n.get('Thème', '')} | {n.get('Source', '')} | "
-                f"{(n.get('Donnée') or '')[:200]} | {(n.get('Explication') or '')[:200]}"
-            )
+            try:
+                lignes.append(
+                    f"{nid} | {_txt(n.get('Thème'))} | {_txt(n.get('Source'))} | "
+                    f"{_txt(n.get('Donnée'))[:200]} | {_txt(n.get('Explication'))[:200]}"
+                )
+            except Exception:
+                print(f"⚠️ generer_sous_themes: note {nid} illisible\n{traceback.format_exc()}")
         prompt = (
             "Tu organises une base de notes de connaissance. Pour CHAQUE note ci-dessous "
             "(format : id | thème | source | donnée | explication), propose un sous-thème court "
@@ -142,14 +177,16 @@ async def generer_sous_themes() -> dict:
                                   model="gemini-2.5-flash", contents=prompt),
                 timeout=90,
             )
-            match = re.search(r"\{.*\}", response.text.strip(), re.DOTALL)
-            if match:
-                mapping = json.loads(match.group())
-        except Exception as e:
-            print(f"⚠️ generer_sous_themes lot {debut}: {e}")
+            mapping = _normaliser_mapping(_parser_json_gemini(response.text))
+        except Exception:
+            print(f"⚠️ generer_sous_themes lot {debut}\n{traceback.format_exc()}")
         for i, n in enumerate(lot):
             nid = debut + i + 2
-            st = str(mapping.get(str(nid), "")).strip() or (n.get("Thème") or "Autre")
+            try:
+                st = mapping.get(str(nid)) or _txt(n.get("Thème")) or "Autre"
+            except Exception:
+                print(f"⚠️ generer_sous_themes note {nid}\n{traceback.format_exc()}")
+                st = "Autre"
             resultat[nid] = st
             if st not in connus:
                 connus.append(st)
@@ -158,12 +195,16 @@ async def generer_sous_themes() -> dict:
     # Écriture : on conserve les colonnes de liens déjà présentes pour chaque Note_ID
     existants = {}
     for r in await asyncio.to_thread(ws.get_all_records):
-        existants[str(r.get("Note_ID"))] = r
+        existants[_txt(r.get("Note_ID"))] = r
     rows = []
     for nid, st in resultat.items():
-        e = existants.get(str(nid), {})
-        rows.append([nid, st, e.get("Concepts_cles", ""), e.get("Notes_liees", ""),
-                     e.get("Type_lien", ""), e.get("Raison_lien", "")])
+        try:
+            e = existants.get(str(nid), {})
+            rows.append([nid, st, _txt(e.get("Concepts_cles")), _txt(e.get("Notes_liees")),
+                         _txt(e.get("Type_lien")), _txt(e.get("Raison_lien"))])
+        except Exception:
+            print(f"⚠️ generer_sous_themes écriture note {nid}\n{traceback.format_exc()}")
+            rows.append([nid, st, "", "", "", ""])
     def _ecrire():
         ws.batch_clear(["A2:F"])
         if rows:
@@ -175,8 +216,9 @@ def _run_graph_job():
     try:
         asyncio.run(generer_sous_themes())
     except Exception as e:
+        print(f"❌ generer_sous_themes\n{traceback.format_exc()}")
         with graph_lock:
-            graph_job["error"] = str(e)
+            graph_job["error"] = f"{type(e).__name__}: {e}"
     finally:
         with graph_lock:
             graph_job.update(running=False, finished=True)
@@ -596,8 +638,8 @@ def api_link_notes():
             return jsonify({"success": False, "error": "Impossible de lier une note à elle-même"}), 400
         n_from = notes[idx_from]
         n_to = notes[idx_to]
-        target_donnee = (n_to.get("Donnée") or "")[:60]
-        from_donnee = (n_from.get("Donnée") or "")[:60]
+        target_donnee = _txt(n_to.get("Donnée"))[:60]
+        from_donnee = _txt(n_from.get("Donnée"))[:60]
         liens_from = n_from.get("Notes liées", "") or ""
         if target_donnee not in liens_from:
             liens_from = (liens_from + "|" + target_donnee).strip("|")
