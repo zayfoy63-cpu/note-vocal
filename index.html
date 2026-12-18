@@ -396,7 +396,7 @@ async function genererGraphe(){
       txt.textContent=s.total?`${s.done} / ${s.total} notes (${pct}%)`:(s.phase||'Lecture des notes…');
       showGraphWarnings(s.warnings);
       if(s.error)throw new Error(s.error);
-      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓';break}
+      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓'+(s.fusions!=null?` · ${s.fusions} fusion${s.fusions>1?'s':''}`:'');break}
     }
     loadGraph();
   }catch(e){txt.textContent='Erreur : '+e.message}

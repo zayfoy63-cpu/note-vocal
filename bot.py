@@ -136,7 +136,7 @@ def delete_row(row_index: int):
 GRAPH_SHEET_NAME = "Graphe"
 GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien"]
 GRAPH_BATCH = 40
-graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": [], "phase": ""}
+graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": [], "phase": "", "fusions": 0}
 graph_lock = threading.Lock()
 
 def _get_spreadsheet():
@@ -214,11 +214,10 @@ def _resoudre_fusion(brut, existants: set) -> dict:
             final[ancien] = cible
     return final
 
-async def _fusionner_sous_themes(resultat: dict) -> dict:
-    """Passe de fusion des quasi-doublons. Retourne la table appliquée {ancien: final} ({} si rien/échec)."""
-    compte = {}
-    for st in resultat.values():
-        compte[st] = compte.get(st, 0) + 1
+async def _fusionner_sous_themes(compte: dict) -> dict:
+    """Passe de fusion des quasi-doublons sur la liste officielle {nom: nb_notes} (feuille Sous_themes).
+    Un seul appel Gemini. Retourne la table appliquée {ancien: final} ({} si rien à fusionner ou en cas d'échec)."""
+    compte = {n: c for n, c in compte.items() if n}
     if len(compte) < 2:
         return {}
     liste = [{"nom": n, "notes": c} for n, c in sorted(compte.items(), key=lambda x: (-x[1], x[0]))]
@@ -421,13 +420,26 @@ async def generer_sous_themes(force: bool = False) -> dict:
         with graph_lock:
             graph_job["done"] = min(debut + len(lot), len(a_faire))
 
-    # Passe de fusion des quasi-doublons : appliquée à Graphe et Sous_themes (les anciens noms disparaissent)
+    # Passe de fusion : TOUJOURS exécutée (même sans nouvelle note), un seul appel Gemini sur la liste de Sous_themes.
     with graph_lock:
         graph_job["phase"] = "Fusion des quasi-doublons…"
-    table = await _fusionner_sous_themes(classement)
+    # on synchronise d'abord Graphe/Sous_themes avec le classement (nécessaire quand aucun lot n'a tourné), puis on lit la liste officielle
+    await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)
+    lignes_officiel = await asyncio.to_thread(ws_st.get_all_records)
+    compte = {}
+    for r in lignes_officiel:
+        try:
+            compte[_txt(r.get("Nom"))] = int(float(_txt(r.get("Nb_notes")) or 0))
+        except ValueError:
+            compte[_txt(r.get("Nom"))] = 0
+    table = await _fusionner_sous_themes(compte)
     if table:
         classement = {nid: table.get(st, st) for nid, st in classement.items()}
-    await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)
+        await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)  # anciens noms supprimés des deux feuilles
+    nb = len(table)
+    print(f"🧩 generer_sous_themes : {nb} fusion(s) appliquée(s)")
+    with graph_lock:
+        graph_job.update(fusions=nb, phase=f"Terminé · {nb} fusion{'s' if nb > 1 else ''}")
     return classement
 
 def _run_graph_job(force: bool = False):
@@ -1140,7 +1152,7 @@ def api_generer_graphe():
     with graph_lock:
         if graph_job["running"]:
             return jsonify({"success": True, "already_running": True})
-        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], phase="Lecture des notes…")
+        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], phase="Lecture des notes…", fusions=0)
     force = request.args.get("force", "").lower() in ("1", "true", "oui")
     threading.Thread(target=_run_graph_job, args=(force,), daemon=True).start()
     return jsonify({"success": True, "started": True})
