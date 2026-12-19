@@ -143,9 +143,10 @@ def delete_row(row_index: int):
 # ── Graphe de connaissance ────────────────────────────────────────────────────
 
 GRAPH_SHEET_NAME = "Graphe"
-GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien", "Detail"]  # Sous_theme = groupe large, Detail = sous-thème fin
+GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien", "Detail", "Titre_court"]  # Sous_theme = groupe large, Detail = sous-thème fin, Titre_court = titre de 3 à 6 mots affiché sur la carte
 GRAPH_BATCH = 40
-graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": [], "phase": "", "fusions": 0, "groupes": 0}
+graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": [], "phase": "", "fusions": 0, "groupes": 0,
+             "titres": 0, "renommes": 0}
 graph_lock = threading.Lock()
 
 def _get_spreadsheet():
@@ -167,7 +168,7 @@ def init_graph_sheet():
         ws = ss.add_worksheet(title=GRAPH_SHEET_NAME, rows=1000, cols=len(GRAPH_COLONNES))
     _assurer_colonnes(ws, len(GRAPH_COLONNES))
     if ws.row_values(1) != GRAPH_COLONNES:
-        ws.update("A1:G1", [GRAPH_COLONNES])
+        ws.update("A1:H1", [GRAPH_COLONNES])
     return ws
 
 def get_graph_rows() -> list:
@@ -339,16 +340,21 @@ def _lignes_sous_themes(details: dict, parent: dict, notes: list) -> list:
     return lignes
 
 def _ecrire_feuilles_graphe(ws, ws_st, details: dict, parent: dict, notes: list, existants: dict):
-    """Réécrit Graphe (Sous_theme = groupe, Detail = sous-thème fin ; colonnes de liens conservées) et Sous_themes."""
+    """Réécrit Graphe (Sous_theme = groupe, Detail = sous-thème fin ; colonnes de liens et Titre_court conservées) et Sous_themes."""
+    ids = set(details)
+    for k, e in existants.items():  # une note avec un titre court mais sans classement garde sa ligne
+        m = re.fullmatch(r"(\d+)(?:\.0+)?", _txt(k))
+        if m and _txt(e.get("Titre_court")) and 2 <= int(m.group(1)) < len(notes) + 2:
+            ids.add(int(m.group(1)))
     rows = []
-    for nid in sorted(details):
-        d = details[nid]
+    for nid in sorted(ids):
+        d = details.get(nid, "")
         e = existants.get(str(nid), {})
-        rows.append([nid, parent.get(d) or d, _txt(e.get("Concepts_cles")), _txt(e.get("Notes_liees")),
-                     _txt(e.get("Type_lien")), _txt(e.get("Raison_lien")), d])
-    ws.batch_clear(["A2:G"])
+        rows.append([nid, (parent.get(d) or d) if d else "", _txt(e.get("Concepts_cles")), _txt(e.get("Notes_liees")),
+                     _txt(e.get("Type_lien")), _txt(e.get("Raison_lien")), d, _txt(e.get("Titre_court"))])
+    ws.batch_clear(["A2:H"])
     if rows:
-        ws.update(f"A2:G{len(rows) + 1}", rows)
+        ws.update(f"A2:H{len(rows) + 1}", rows)
     lignes = _lignes_sous_themes(details, parent, notes)
     ws_st.batch_clear(["A2:E"])
     if lignes:
@@ -427,6 +433,8 @@ async def _regrouper_details(details: dict, parent: dict, notes: list) -> dict:
             "- Rattache les détails à 1 seule note au groupe le plus proche. Ne crée pas de groupe de moins de 2 notes, "
             "sauf si le sujet est vraiment isolé.\n"
             "- Ne mélange pas des sujets sans rapport juste pour atteindre le minimum.\n"
+            "- Les noms de groupes doivent être DISTINCTS : deux groupes ne commencent jamais par les mêmes mots "
+            "(pas « Histoire et culture » et « Histoire et société »), chaque nom est précis et complet.\n"
             "- Chaque détail de la liste apparaît exactement une fois dans ta réponse.\n"
             "- Réponds UNIQUEMENT avec un objet JSON {\"détail\": \"groupe\"}.\n\n"
             + json.dumps([fiche(d) for d in a_placer], ensure_ascii=False)
@@ -443,7 +451,8 @@ async def _regrouper_details(details: dict, parent: dict, notes: list) -> dict:
             "RÈGLES :\n"
             "- Réutilise EXACTEMENT un groupe existant dès qu'il convient.\n"
             f"- Ne crée un nouveau groupe (nom de 2 à 4 mots) que si AUCUN groupe existant ne convient. Il y a {len(groupes)} groupes "
-            f"et le maximum pour toute la base est {GROUPES_MAX}. Ne crée JAMAIS un nom proche d'un groupe existant.\n"
+            f"et le maximum pour toute la base est {GROUPES_MAX}. Ne crée JAMAIS un nom proche d'un groupe existant "
+            "ni commençant par les mêmes mots qu'un autre groupe.\n"
             "- Réponds UNIQUEMENT avec un objet JSON {\"détail\": \"groupe\"} couvrant tous les détails à placer.\n\n"
             f"Groupes existants (avec quelques-uns de leurs détails) : {json.dumps(existants, ensure_ascii=False)}\n\n"
             f"À placer : {json.dumps([fiche(d) for d in a_placer], ensure_ascii=False)}"
@@ -502,6 +511,173 @@ async def _regrouper_details(details: dict, parent: dict, notes: list) -> dict:
         if manquants and not refus:
             graph_job["warnings"].append(f"regroupement : {len(manquants)} détail(s) absents de la réponse Gemini, réessayés à la prochaine génération")
     return nouveau
+
+def _mots_cle(nom: str) -> list:
+    return _cle_nom(nom).split()
+
+def _noms_proches(a: str, b: str) -> bool:
+    """Deux noms de groupes trop proches : mêmes deux premiers mots, l'un commence l'autre, ou quasi identiques."""
+    ma, mb = _mots_cle(a), _mots_cle(b)
+    if not ma or not mb or ma == mb:
+        return bool(ma) and ma == mb
+    n = min(len(ma), len(mb))
+    if ma[:n] == mb[:n]:                      # « Histoire et » / « Histoire et culture »
+        return True
+    if len(ma) >= 2 and len(mb) >= 2 and ma[:2] == mb[:2]:
+        return True
+    return difflib.SequenceMatcher(None, " ".join(ma), " ".join(mb)).ratio() >= 0.85
+
+def _groupes_en_conflit(noms: list) -> list:
+    """Groupes (listes de noms) reliés entre eux par une proximité de nom ; seuls ceux de taille >= 2."""
+    comp = {n: n for n in noms}
+    def racine(x):
+        while comp[x] != x:
+            comp[x] = comp[comp[x]]
+            x = comp[x]
+        return x
+    for i, a in enumerate(noms):
+        for b in noms[i + 1:]:
+            if _noms_proches(a, b):
+                comp[racine(a)] = racine(b)
+    amas = {}
+    for n in noms:
+        amas.setdefault(racine(n), []).append(n)
+    return [v for v in amas.values() if len(v) >= 2]
+
+async def _distinguer_groupes(details: dict, parent: dict, notes: list):
+    """Si deux groupes ont des noms trop proches, redemande à Gemini des noms plus précis pour ces seuls groupes.
+    -> (parent mis à jour, nombre de groupes renommés). En cas d'échec, noms inchangés + avertissement."""
+    noms = sorted(set(parent.values()))
+    amas_liste = _groupes_en_conflit(noms)
+    if not amas_liste:
+        return parent, 0
+    nb, _ = _stats_details(details, notes)
+    contenu = {}
+    for d, g in parent.items():
+        contenu.setdefault(g, []).append(d)
+    renommes = 0
+    for amas in amas_liste:
+        autres = [g for g in noms if g not in amas]
+        courant = list(amas)
+        nouveaux = {}
+        for essai in range(2):
+            fiches = {g: {"notes": sum(nb.get(d, 0) for d in contenu.get(g, [])),
+                          "sous_themes": sorted(contenu.get(g, []), key=lambda d: -nb.get(d, 0))[:12]} for g in courant}
+            prompt = (
+                "Ces groupes d'une base de notes ont des noms trop proches (ils commencent par les mêmes mots ou se confondent).\n"
+                "Donne à CHACUN un nom plus précis, en français, de 2 à 4 mots (30 caractères maximum), qui décrit ce qu'il contient vraiment.\n"
+                "RÈGLES : les noms doivent être distincts, aucun ne doit commencer par les mêmes mots qu'un autre groupe "
+                f"(y compris ceux-ci, déjà pris : {json.dumps(autres, ensure_ascii=False)}), pas de points de suspension.\n"
+                "Réponds UNIQUEMENT avec un objet JSON {\"ancien nom\": \"nouveau nom\"} couvrant tous les groupes.\n\n"
+                + json.dumps(fiches, ensure_ascii=False))
+            print(f"🏷️ noms de groupes trop proches {courant} (essai {essai + 1})")
+            try:
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(client_gemini.models.generate_content, model=GEMINI_MODEL, contents=prompt), timeout=90)
+                brut = _parser_json_gemini(response.text or "")
+                if not isinstance(brut, dict):
+                    raise ValueError("la réponse n'est pas un objet JSON")
+            except Exception as e:
+                detail = _decrire_erreur_gemini(e) if hasattr(e, "code") else f"{type(e).__name__}: {e}"
+                print(f"⚠️ renommage des groupes : {detail}")
+                with graph_lock:
+                    graph_job["warnings"].append(f"noms de groupes proches ({', '.join(courant)[:120]}) : erreur Gemini ({detail[:200]}), noms inchangés")
+                break
+            cles = {_cle_nom(g): g for g in courant}
+            prop = {}
+            for k, v in brut.items():
+                g = cles.get(_cle_nom(_txt(k)))
+                v = re.sub(r"\s*(?:…|\.{2,})\s*$", "", _txt(v)) if isinstance(v, str) else ""
+                if g and v:
+                    prop[g] = v[:40]
+            final = {g: prop.get(g, g) for g in amas}
+            tous = [final[g] for g in amas] + autres
+            if len(set(_cle_nom(x) for x in tous)) == len(tous) and not _groupes_en_conflit(tous):
+                nouveaux = final
+                break
+            # encore des conflits : on ne redemande que pour les groupes qui en ont encore
+            restant = {x for c in _groupes_en_conflit(tous) for x in c}
+            courant = [g for g in amas if final[g] in restant] or list(amas)
+            autres = [x for x in tous if x not in [final[g] for g in courant]]
+            nouveaux = {}
+        if not nouveaux:
+            with graph_lock:
+                graph_job["warnings"].append(f"noms de groupes encore trop proches : {', '.join(amas)[:150]} (inchangés)")
+            continue
+        for ancien, nom in nouveaux.items():
+            if nom != ancien:
+                for d, g in list(parent.items()):
+                    if g == ancien:
+                        parent[d] = nom
+                contenu[nom] = contenu.pop(ancien, [])
+                renommes += 1
+        noms = sorted(set(parent.values()))
+        print(f"🏷️ groupes renommés : {json.dumps(nouveaux, ensure_ascii=False)}")
+    return parent, renommes
+
+TITRES_BATCH = 40
+
+def _nettoyer_titre(t) -> str:
+    """Titre court : 3 à 6 mots (au plus 8 tolérés puis coupés à 6), sans guillemets ni point final ni « … »."""
+    t = re.sub(r"\s+", " ", _txt(t)).strip(" \"'«»“”.…")
+    mots = t.split(" ") if t else []
+    if len(mots) > 8:
+        mots = mots[:6]
+    return " ".join(mots)[:70]
+
+async def _generer_titres_courts(ws, ws_st, details, parent, notes, existants):
+    """Remplit Graphe.Titre_court (3 à 6 mots, dans la langue de la note, arabe pour l'arabe) pour les notes qui n'en ont pas.
+    Les titres existants ne sont jamais recalculés. Écriture après chaque lot."""
+    a_faire = [(i + 2, n) for i, n in enumerate(notes)
+               if not _txt(existants.get(str(i + 2), {}).get("Titre_court")) and (_txt(n.get("Donnée")) or _txt(n.get("Explication")))]
+    print(f"🏷️ titres courts : {len(a_faire)} note(s) à titrer sur {len(notes)}")
+    if not a_faire:
+        return 0
+    with graph_lock:
+        graph_job.update(phase="Titres courts…", total=len(a_faire), done=0)
+    faits = 0
+    for debut in range(0, len(a_faire), TITRES_BATCH):
+        lot = a_faire[debut:debut + TITRES_BATCH]
+        num_lot = debut // TITRES_BATCH + 1
+        lignes = [f"{nid} | {_txt(n.get('Donnée'))[:250]} | {_txt(n.get('Explication'))[:150]}" for nid, n in lot]
+        prompt = (
+            "Pour CHAQUE note ci-dessous (format : id | donnée | explication), écris un TITRE COURT de 3 à 6 mots qui nomme "
+            "le SUJET de la note (de quoi elle parle), pas le début de la phrase ni un résumé complet.\n"
+            "RÈGLES : même langue que la donnée (donnée en arabe -> titre en arabe, sinon français) ; pas de point final, "
+            "pas de guillemets, pas de « … » ; titres distincts entre eux autant que possible.\n"
+            "Exemples : « Ibn Khaldoun et la cohésion sociale », « Origine du zéro en mathématiques ».\n"
+            "Réponds UNIQUEMENT avec un objet JSON plat {\"<id>\": \"titre\"} (id exact de la première colonne), couvrant toutes les notes.\n\n"
+            + "\n".join(lignes))
+        cause, mapping = None, {}
+        try:
+            response = await asyncio.wait_for(
+                asyncio.to_thread(client_gemini.models.generate_content, model=GEMINI_MODEL, contents=prompt), timeout=90)
+            mapping = _normaliser_mapping(_parser_json_gemini(response.text or ""))
+            cause = None if mapping else "réponse Gemini invalide"
+        except Exception as e:
+            cause = f"erreur Gemini : {(_decrire_erreur_gemini(e) if hasattr(e, 'code') else f'{type(e).__name__}: {e}')[:300]}"
+            print(f"⚠️ titres courts lot {num_lot} : {cause}\n{traceback.format_exc()}")
+        ok = 0
+        for nid, _n in lot:
+            t = _nettoyer_titre(mapping.get(str(nid), ""))
+            if t:
+                existants.setdefault(str(nid), {})["Titre_court"] = t
+                ok += 1
+        faits += ok
+        if ok < len(lot):
+            with graph_lock:
+                graph_job["warnings"].append(f"titres courts, lot {num_lot} : {cause or 'titres manquants'}, {len(lot) - ok} note(s) sans titre (refaites à la prochaine génération)")
+        if ok:
+            try:
+                await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, details, parent, notes, existants)
+            except Exception as e:
+                print(f"⚠️ écriture titres lot {num_lot}\n{traceback.format_exc()}")
+                with graph_lock:
+                    graph_job["warnings"].append(f"titres courts : écriture dans Google Sheets impossible ({type(e).__name__}: {e})")
+        with graph_lock:
+            graph_job.update(done=min(debut + len(lot), len(a_faire)), titres=faits)
+    return faits
+
 
 async def generer_sous_themes(force: bool = False) -> dict:
     """Classe en sous-thèmes détaillés les notes qui n'en ont pas encore (Gemini), fusionne les quasi-doublons,
@@ -629,11 +805,18 @@ async def generer_sous_themes(force: bool = False) -> dict:
     with graph_lock:
         graph_job.update(fusions=nb_fusions, phase="Regroupement en groupes…")
     parent = await _regrouper_details(details, parent, notes)
+    # 3) Noms de groupes distincts (redemande des noms plus précis seulement pour les groupes aux noms trop proches)
+    with graph_lock:
+        graph_job["phase"] = "Vérification des noms de groupes…"
+    parent, renommes = await _distinguer_groupes(details, parent, notes)
     await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, details, parent, notes, existants)
     nb_groupes = len(set(parent.values()))
+    # 4) Titres courts des notes qui n'en ont pas encore
+    nb_titres = await _generer_titres_courts(ws, ws_st, details, parent, notes, existants)
     with graph_lock:
-        graph_job.update(groupes=nb_groupes,
-                         phase=f"Terminé · {nb_fusions} fusion{'s' if nb_fusions > 1 else ''} · {nb_groupes} groupe{'s' if nb_groupes > 1 else ''}")
+        graph_job.update(groupes=nb_groupes, renommes=renommes, titres=nb_titres,
+                         phase=f"Terminé : {nb_fusions} fusion{'s' if nb_fusions > 1 else ''}, {nb_groupes} groupe{'s' if nb_groupes > 1 else ''}, "
+                               f"{nb_titres} titre{'s' if nb_titres > 1 else ''} court{'s' if nb_titres > 1 else ''}")
     return {nid: parent.get(d) or d for nid, d in details.items()}
 
 def _run_graph_job(force: bool = False):
@@ -653,11 +836,13 @@ LIENS_SHEET_NAME = "Liens"
 LIENS_COLONNES = ["Note_A", "Note_B", "Type", "Raison", "Force"]
 LIENS_VOISINS = 5          # voisines gardées par note
 LIENS_SEUIL = float(os.environ.get("LIENS_SEUIL", "0.65"))  # similarité cosinus minimale pour proposer une paire
+LIENS_VOISINS_INTER = 3     # voisines gardées par note parmi les notes des AUTRES groupes
+LIENS_SEUIL_INTER = float(os.environ.get("LIENS_SEUIL_INTER", "0.55"))  # seuil plus bas entre groupes
 LIENS_BATCH = 20           # paires par appel Gemini
 EMBED_BATCH = 50           # textes par appel d'embeddings
 EMBED_CANDIDATS = ["gemini-embedding-2", "gemini-embedding-001"]
 liens_job = {"running": False, "done": 0, "total": 0, "phase": "", "error": None,
-             "finished": False, "warnings": [], "liens": 0}
+             "finished": False, "warnings": [], "liens": 0, "nouveaux": 0, "inter": 0}
 liens_lock = threading.Lock()
 _embed_modele = os.environ.get("EMBEDDING_MODEL", "").strip()
 
@@ -740,6 +925,31 @@ def _paires_voisines(vecs: dict, k=LIENS_VOISINS, seuil=None) -> dict:
                 paires[cle] = max(paires.get(cle, -1.0), float(sims[c]))
     return dict(sorted(paires.items()))
 
+def _paires_inter_groupes(vecs: dict, groupes: dict, k=LIENS_VOISINS_INTER, seuil=None) -> dict:
+    """{note_id: vecteur}, {note_id: groupe} -> {(a, b): similarité} (a < b) : pour chaque note, ses k plus proches voisines
+    PARMI LES NOTES D'AUTRES GROUPES, sim >= seuil (plus bas que pour le même groupe). Les notes sans groupe sont ignorées."""
+    seuil = LIENS_SEUIL_INTER if seuil is None else seuil
+    ids = [i for i in vecs if groupes.get(i)]
+    if len(ids) < 2:
+        return {}
+    M = np.array([vecs[i] for i in ids], dtype=np.float32)
+    norms = np.linalg.norm(M, axis=1, keepdims=True)
+    M = M / np.where(norms == 0, 1, norms)
+    g = np.array([groupes[i] for i in ids])
+    paires = {}
+    for r, a in enumerate(ids):
+        sims = M @ M[r]
+        sims[g == g[r]] = -2.0                      # exclut son propre groupe (et elle-même)
+        autres = int((sims > -2.0).sum())
+        if autres == 0:
+            continue
+        kk = min(k, autres)
+        for c in np.argpartition(-sims, kk - 1)[:kk]:
+            if sims[c] >= seuil:
+                cle = (min(a, ids[c]), max(a, ids[c]))
+                paires[cle] = max(paires.get(cle, -1.0), float(sims[c]))
+    return dict(sorted(paires.items()))
+
 def _vers_bool(v) -> bool:
     if isinstance(v, str):
         return v.strip().lower() in ("true", "vrai", "oui", "yes", "1")
@@ -785,8 +995,9 @@ def _resume_note(n: dict, st: str) -> str:
     return (f"[{_txt(n.get('Thème'))} / {st or '?'}] {_txt(n.get('Source'))} — "
             f"{_txt(n.get('Donnée'))[:300]} || {_txt(n.get('Explication'))[:300]}")
 
-async def generer_liens() -> list:
-    """Embeddings -> 5 voisines par note -> jugement par lots (Gemini) -> feuille 'Liens' (remplacée)."""
+async def generer_liens(force: bool = False) -> list:
+    """Embeddings -> voisines de même groupe (5) + voisines d'AUTRES groupes (3, seuil plus bas) -> jugement par lots (Gemini, « aucun lien » possible)
+    -> nouveaux liens AJOUTÉS à la feuille 'Liens' (jamais de recalcul de l'existant, sans doublon A-B = B-A). force=True : remplace tout."""
     def maj(**kw):
         with liens_lock:
             liens_job.update(kw)
@@ -798,11 +1009,20 @@ async def generer_liens() -> list:
     maj(phase="Lecture des notes…")
     notes = await asyncio.to_thread(get_all_notes)
     graphe = await asyncio.to_thread(get_graph_rows)
-    sous_themes = {int(re.sub(r"\.0+$", "", _txt(r.get("Note_ID"))) or 0): _txt(r.get("Detail")) or _txt(r.get("Sous_theme"))
-                   for r in graphe if re.fullmatch(r"\d+(\.0+)?", _txt(r.get("Note_ID")))}
+    ligne_graphe = {int(re.sub(r"\.0+$", "", _txt(r.get("Note_ID")))): r
+                    for r in graphe if re.fullmatch(r"\d+(\.0+)?", _txt(r.get("Note_ID")))}
+    sous_themes = {nid: _txt(r.get("Detail")) or _txt(r.get("Sous_theme")) for nid, r in ligne_graphe.items()}
+    groupes = {nid: _txt(r.get("Sous_theme")) or _txt(r.get("Detail")) for nid, r in ligne_graphe.items()}
+    groupes = {nid: g for nid, g in groupes.items() if g}
     ws = await asyncio.to_thread(init_liens_sheet)
-    if not sous_themes:
-        warn("feuille Graphe vide : lance d'abord « Générer les sous-thèmes » (les liens seront moins précis)")
+    if not groupes:
+        warn("feuille Graphe vide : lance d'abord « Générer les sous-thèmes » (pas de liens entre groupes possibles, liens moins précis)")
+    existants = set()
+    if not force:
+        for r in await asyncio.to_thread(ws.get_all_records):
+            a, b = _id_note(r.get("Note_A")), _id_note(r.get("Note_B"))
+            if a is not None and b is not None and a != b:
+                existants.add((min(a, b), max(a, b)))
 
     # 1. embeddings (Note_ID = numéro de ligne, comme dans la feuille Graphe)
     ids, textes = [], []
@@ -816,10 +1036,18 @@ async def generer_liens() -> list:
     vecs_liste = await asyncio.to_thread(_embedder, textes)
     vecs = dict(zip(ids, vecs_liste))
 
-    # 2. paires candidates
-    paires = await asyncio.to_thread(_paires_voisines, vecs)
-    liste = list(paires)
-    print(f"🔗 generer_liens : {len(ids)} notes, {len(liste)} paires candidates (seuil {LIENS_SEUIL})")
+    # 2. paires candidates : même groupe (5 voisines) + autres groupes (3 voisines) ; on écarte celles déjà dans « Liens »
+    memes = await asyncio.to_thread(_paires_voisines, vecs)
+    inter = await asyncio.to_thread(_paires_inter_groupes, vecs, groupes)
+    toutes = dict(memes)
+    toutes.update(inter)
+    liste = [c for c in sorted(toutes) if c not in existants]
+    def est_inter(c):
+        a, b = c
+        return bool(groupes.get(a) and groupes.get(b) and groupes[a] != groupes[b])
+    n_inter = sum(1 for c in liste if est_inter(c))
+    print(f"🔗 generer_liens : {len(ids)} notes, {len(liste)} paires à juger ({n_inter} entre groupes, seuils {LIENS_SEUIL}/{LIENS_SEUIL_INTER}), "
+          f"{len(existants)} lien(s) déjà présents ignorés")
     maj(phase="Analyse des paires…", total=len(liste), done=0)
 
     # 3. jugement par lots
@@ -831,11 +1059,14 @@ async def generer_liens() -> list:
         blocs = []
         for j, (a, b) in enumerate(lot):
             na, nb_ = notes[a - 2], notes[b - 2]
-            blocs.append(f"Paire {debut + j + 1}\n  A : {_resume_note(na, sous_themes.get(a, ''))}\n  B : {_resume_note(nb_, sous_themes.get(b, ''))}")
+            marque = " (groupes différents : " + f"« {groupes.get(a)} » / « {groupes.get(b)} »)" if est_inter((a, b)) else ""
+            blocs.append(f"Paire {debut + j + 1}{marque}\n  A : {_resume_note(na, sous_themes.get(a, ''))}\n  B : {_resume_note(nb_, sous_themes.get(b, ''))}")
         prompt = (
-            "Tu relies des notes de connaissance. Pour CHAQUE paire (A, B) ci-dessous, décide s'il existe un lien RÉEL : "
+            "Tu relies des notes de connaissance. Pour CHAQUE paire (A, B) ci-dessous, décide s'il existe un lien RÉEL d'idée : "
             "même idée, même sujet précis, ou idées/auteurs qui se contredisent. Un simple thème large en commun ne suffit pas : "
             "dans ce cas \"lien\" vaut false.\n"
+            "Les paires de groupes différents sont proposées par proximité de sens : un vrai lien d'idée y est possible mais RARE. "
+            "S'il n'y a aucun lien, réponds \"lien\": false (aucun lien) : ne force JAMAIS un lien.\n"
             "Pour chaque lien réel :\n"
             "- \"type\" : \"similaire\" ou \"opposé\" (opposé = deux auteurs ou idées qui se contredisent) ;\n"
             "- \"raison\" : UNE phrase en français ;\n"
@@ -861,30 +1092,37 @@ async def generer_liens() -> list:
                 r = juges.get(str(debut + j + 1))
                 if r:
                     resultats.append([a, b, r["type"], r["raison"], r["force"]])
-            if not juges and len(lot) > 3:
+            if not juges and len(lot) > 3 and not any(est_inter(c) for c in lot):
                 warn(f"lot {num_lot} : aucune paire retenue sur {len(lot)} (réponse vide ou sans lien réel)")
         except Exception as e:
             detail = _decrire_erreur_gemini(e) if hasattr(e, "code") else f"{type(e).__name__}: {e}"
             warn(f"lot {num_lot}/{nb_lots} : réponse Gemini invalide ou erreur ({detail[:300]}), {len(lot)} paires ignorées")
             print(traceback.format_exc())
-        maj(done=min(debut + len(lot), len(liste)), liens=len(resultats))
+        maj(done=min(debut + len(lot), len(liste)), nouveaux=len(resultats), liens=(0 if force else len(existants)) + len(resultats),
+            inter=sum(1 for r in resultats if est_inter((r[0], r[1]))))
 
-    # 4. écriture (remplace l'existant ; si TOUS les lots ont échoué on garde les anciens liens)
+    # 4. écriture : on AJOUTE les nouveaux liens (ou, avec force, on remplace tout) ; si TOUS les lots ont échoué on ne touche à rien
     if nb_lots and lots_ok == 0:
         warn("tous les lots ont échoué : les liens existants sont conservés")
         return []
     resultats.sort(key=lambda r: (-r[4], r[0], r[1]))
     def _ecrire():
-        ws.batch_clear(["A2:E"])
-        if resultats:
-            ws.update(f"A2:E{len(resultats) + 1}", resultats)
+        if force:
+            ws.batch_clear(["A2:E"])
+            if resultats:
+                ws.update(f"A2:E{len(resultats) + 1}", resultats)
+        elif resultats:
+            ws.append_rows(resultats, value_input_option="RAW")
     await asyncio.to_thread(_ecrire)
-    maj(liens=len(resultats), phase="Terminé")
+    n_int = sum(1 for r in resultats if est_inter((r[0], r[1])))
+    total = len(resultats) if force else len(existants) + len(resultats)
+    maj(liens=total, nouveaux=len(resultats), inter=n_int,
+        phase=f"Terminé : {len(resultats)} nouveau{'x' if len(resultats) > 1 else ''} lien{'s' if len(resultats) > 1 else ''}, dont {n_int} entre groupes")
     return resultats
 
-def _run_liens_job():
+def _run_liens_job(force: bool = False):
     try:
-        asyncio.run(generer_liens())
+        asyncio.run(generer_liens(force=force))
     except Exception as e:
         print(f"❌ generer_liens\n{traceback.format_exc()}")
         with liens_lock:
@@ -1346,7 +1584,7 @@ def api_generer_graphe():
     with graph_lock:
         if graph_job["running"]:
             return jsonify({"success": True, "already_running": True})
-        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], phase="Lecture des notes…", fusions=0, groupes=0)
+        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], phase="Lecture des notes…", fusions=0, groupes=0, titres=0, renommes=0)
     force = request.args.get("force", "").lower() in ("1", "true", "oui")
     threading.Thread(target=_run_graph_job, args=(force,), daemon=True).start()
     return jsonify({"success": True, "started": True})
@@ -1362,8 +1600,9 @@ def api_generer_liens():
     with liens_lock:
         if liens_job["running"]:
             return jsonify({"success": True, "already_running": True})
-        liens_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], liens=0, phase="Démarrage…")
-    threading.Thread(target=_run_liens_job, daemon=True).start()
+        liens_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], liens=0, nouveaux=0, inter=0, phase="Démarrage…")
+    force = request.args.get("force", "").lower() in ("1", "true", "oui")
+    threading.Thread(target=_run_liens_job, args=(force,), daemon=True).start()
     return jsonify({"success": True, "started": True})
 
 @flask_app.route("/api/generer-liens/status")
@@ -1414,13 +1653,15 @@ def _id_note(v):
 
 def construire_carte(notes: list, graphe: list, sous_themes: list, liens: list) -> dict:
     """JSON prêt à afficher pour la carte. Note id = numéro de ligne dans la feuille Notes (comme Note_ID dans Graphe/Liens).
-    groupes : [{nom, theme_principal, nb_notes}] ; notes : [{id, groupe, detail, titre, donnee, explication, source, reference, theme}] ;
+    groupes : [{nom, theme_principal, nb_notes}] ; notes : [{id, groupe, detail, titre (= Titre_court si présent, sinon début du texte), titre_court, donnee, explication, source, reference, theme}] ;
     liens : [{a, b, type, raison, force}]."""
-    classe = {}
+    classe, titres = {}, {}
     for r in graphe:
         nid = _id_note(r.get("Note_ID"))
         if nid is None:
             continue
+        if _txt(r.get("Titre_court")):
+            titres[nid] = _txt(r.get("Titre_court"))
         st, det = _txt(r.get("Sous_theme")), _txt(r.get("Detail"))
         if st or det:
             classe[nid] = (st or det, det)
@@ -1433,7 +1674,7 @@ def construire_carte(notes: list, graphe: list, sous_themes: list, liens: list) 
         donnee, expl = _txt(n.get("Donnée")), _txt(n.get("Explication"))
         titre_brut = (expl or donnee) if _RE_ARABE.search(donnee) else donnee  # même règle que l'interface
         theme = _txt(n.get("Thème")) or "Autre"
-        out_notes.append({"id": nid, "groupe": groupe, "detail": detail, "titre": _couper_titre(titre_brut or expl),
+        out_notes.append({"id": nid, "groupe": groupe, "detail": detail, "titre": titres.get(nid) or _couper_titre(titre_brut or expl), "titre_court": titres.get(nid, ""),
                           "donnee": donnee, "explication": expl, "source": _txt(n.get("Source")),
                           "reference": _txt(n.get("Référence")), "theme": theme})
         nb[groupe] = nb.get(groupe, 0) + 1

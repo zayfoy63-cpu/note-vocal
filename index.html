@@ -133,7 +133,7 @@ td.bold{font-weight:600}
 .trow input{width:18px;height:18px;accent-color:#8f9fd8;flex-shrink:0;margin:0}
 .trow .sw{width:10px;height:10px;border-radius:50%;flex-shrink:0}
 .trow .sw-l{width:14px;height:3px;border-radius:2px}
-.trow .tn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow .tn{flex:1;min-width:0;line-height:1.25;padding:4px 0}
 .trow .tc{font-size:12px;color:rgba(255,255,255,0.4)}
 #carte-force{width:100%;height:32px;accent-color:#8f9fd8;touch-action:none;margin:0}
 .carte-tools :focus-visible,.carte-btn:focus-visible,#carte-q:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
@@ -397,10 +397,10 @@ async function genererLiens(){
       const s=await(await fetch('/api/generer-liens/status')).json();
       const pct=s.total?Math.round(s.done/s.total*100):3;
       fill.style.width=Math.max(pct,3)+'%';
-      txt.textContent=s.total?`${s.done} / ${s.total} paires (${pct}%) · ${s.liens} lien(s)`:(s.phase||'Préparation…');
+      txt.textContent=s.total?`${s.done} / ${s.total} paires (${pct}%), ${s.nouveaux||0} nouveau(x), ${s.inter||0} entre groupes`:(s.phase||'Préparation…');
       showGraphWarnings(s.warnings,'lwarn');
       if(s.error)throw new Error(s.error);
-      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent=`Terminé ✓ · ${s.liens} lien(s) trouvé(s)`;break}
+      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent=`Terminé ✓ · ${s.nouveaux||0} nouveau${(s.nouveaux||0)>1?'x':''} lien${(s.nouveaux||0)>1?'s':''}, dont ${s.inter||0} entre groupes · ${s.liens} au total`;break}
     }
     loadCarte(true);
   }catch(e){txt.textContent='Erreur : '+e.message}
@@ -420,7 +420,7 @@ async function genererGraphe(){
       txt.textContent=s.total?`${s.done} / ${s.total} notes (${pct}%)`:(s.phase||'Lecture des notes…');
       showGraphWarnings(s.warnings);
       if(s.error)throw new Error(s.error);
-      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓'+(s.fusions!=null?` · ${s.fusions} fusion${s.fusions>1?'s':''}`:'')+(s.groupes?` · ${s.groupes} groupe${s.groupes>1?'s':''}`:'');break}
+      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓'+(s.fusions!=null?` · ${s.fusions} fusion${s.fusions>1?'s':''}`:'')+(s.groupes?` · ${s.groupes} groupe${s.groupes>1?'s':''}`:'')+(s.renommes?` · ${s.renommes} renommé${s.renommes>1?'s':''}`:'')+(s.titres?` · ${s.titres} titre${s.titres>1?'s':''} court${s.titres>1?'s':''}`:'');break}
     }
     loadCarte(true);
   }catch(e){txt.textContent='Erreur : '+e.message}
@@ -539,7 +539,7 @@ function carteFocusCompute(){
   if(C.selLink){C.focus=new Set([C.selLink.a,C.selLink.b]);return}
   if(!fn)return;
   const f=new Set([fn]);C.focusNode=fn;
-  if(fn.type==='n'){f.add(fn.g);for(const e of fn.adj)if(e.l.vis)f.add(e.o)}else fn.notes.forEach(n=>f.add(n));
+  if(fn.type==='n'){f.add(fn.g);for(const e of fn.adj)if(e.l.vis){f.add(e.o);if(e.o.g!==fn.g)f.add(e.o.g)}}else fn.notes.forEach(n=>f.add(n));
   C.focus=f;
 }
 function carteSelect(n){const C=CARTE;C.sel=n;C.selLink=null;carteFocusCompute();carteDirty()}
@@ -570,6 +570,12 @@ function carteBg(ctx,W,H,t){
     ctx.fillStyle=`rgba(200,210,240,${s.a})`;ctx.fillRect(x,y,s.s,s.s)}
 }
 function labelW(ctx,txt,font){const C=CARTE,key=font+'|'+txt;let w=C.wcache.get(key);if(w==null){ctx.font=font;w=ctx.measureText(txt).width;if(C.wcache.size>4000)C.wcache.clear();C.wcache.set(key,w)}return w}
+function groupLines(ctx,nom,font){   // une ligne si elle tient (~150 px), sinon coupe équilibrée en deux lignes
+  const C=CARTE,key='gl|'+nom;let r=C.wcache.get(key);if(r)return r;
+  const w=nom.trim().split(/\s+/),W=t=>labelW(ctx,t,font);r=[nom.trim()];
+  if(w.length>1&&W(r[0])>150){let best=1,bs=1e9;for(let i=1;i<w.length;i++){const m=Math.max(W(w.slice(0,i).join(' ')),W(w.slice(i).join(' ')));if(m<bs){bs=m;best=i}}
+    r=[w.slice(0,best).join(' '),w.slice(best).join(' ')]}
+  C.wcache.set(key,r);return r}
 function setDir(ctx,txt){ctx.direction=/[\u0590-\u08FF]/.test(txt)?'rtl':'ltr'}   // noms arabes : sens droite-gauche respecté
 function carteDraw(){
   const C=CARTE,ctx=C.ctx;if(!ctx||!C.W)return;
@@ -624,11 +630,13 @@ function carteDraw(){
   const FG='500 12.5px '+FONT,FN='400 11px '+FONT;
   ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=3.5;ctx.strokeStyle='rgba(10,11,20,.9)';
   const gl=C.groups.filter(g=>g.on&&inV(g.x,g.y)).sort((a,b)=>(b===C.sel)-(a===C.sel)||b.nb-a.nb);
-  for(const g of gl){
-    const sx=g.x*k+vx,sy=g.y*k+vy+g.r*k+10,txt=coupe(g.nom,24),w=labelW(ctx,txt,FG),r=[sx-w/2-3,sy-8,sx+w/2+3,sy+8];
+  for(const g of gl){   // nom complet, sur deux lignes au plus, centré sous le nœud
+    const lines=groupLines(ctx,g.nom,FG),w=Math.max(...lines.map(l=>labelW(ctx,l,FG))),sx=g.x*k+vx,sy=g.y*k+vy+g.r*k+10,
+      r=[sx-w/2-3,sy-8,sx+w/2+3,sy+8+(lines.length-1)*15];
     if(g!==C.sel&&hit(r))continue;
-    rects.push(r);setDir(ctx,txt);
-    ctx.globalAlpha=dimmed&&!lit(g)?Math.max(ua,.4):1;ctx.font=FG;ctx.strokeText(txt,sx,sy);ctx.fillStyle=`rgb(${INK})`;ctx.fillText(txt,sx,sy)}
+    rects.push(r);setDir(ctx,g.nom);
+    ctx.globalAlpha=dimmed&&!lit(g)?Math.max(ua,.4):1;ctx.font=FG;ctx.fillStyle=`rgb(${INK})`;
+    lines.forEach((l,i)=>{ctx.strokeText(l,sx,sy+i*15);ctx.fillText(l,sx,sy+i*15)})}
   ctx.textAlign='left';ctx.font=FN;
   const showAll=k>=LABEL_K,fade=Math.max(0,Math.min(1,(k-LABEL_K)/.35)),cand=[];
   for(const g of C.groups){if(!g.on)continue;for(const n of g.notes){
@@ -638,7 +646,7 @@ function carteDraw(){
     if(pr<99)cand.push({n,pr})}}
   cand.sort((a,b)=>a.pr-b.pr||b.n.deg-a.n.deg);
   for(let i=0;i<cand.length&&i<170;i++){
-    const {n,pr}=cand[i],sx=n.x*k+vx+n.r*k+5,sy=n.y*k+vy,txt=coupe(n.d.titre,pr<=1?46:30),w=labelW(ctx,txt,FN);
+    const {n,pr}=cand[i],sx=n.x*k+vx+n.r*k+5,sy=n.y*k+vy,txt=coupe(n.d.titre,64),w=labelW(ctx,txt,FN);
     const ar=/[\u0590-\u08FF]/.test(txt),r=[sx-2,sy-8,sx+w+2,sy+8];
     if(pr>0&&hit(r))continue;
     rects.push(r);setDir(ctx,txt);ctx.globalAlpha=pr===3?fade:Math.min(1,ft*1.6+.0);ctx.font=FN;ctx.strokeText(txt,sx,sy);ctx.fillStyle=pr<=1?'rgb(226,229,240)':`rgba(${INK},.8)`;ctx.fillText(txt,sx,sy)}
