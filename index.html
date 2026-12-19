@@ -100,6 +100,12 @@ td.bold{font-weight:600}
 .spinner{width:30px;height:30px;border:2px solid rgba(139,111,255,0.2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .loading-txt{font-size:14px;color:rgba(255,255,255,0.28)}
+.res-h{font-size:13px;font-weight:600;color:rgba(255,255,255,0.5);padding:4px 18px 8px}
+.livres{margin:26px 0 12px;padding:16px 0 90px;border-top:.5px solid rgba(255,255,255,0.1)}
+.livre{padding:10px 18px}
+.livre-t{font-size:15px;font-weight:700;line-height:1.3}
+.livre-a{font-size:12px;color:rgba(255,255,255,0.45);margin-top:2px}
+.livre-r{font-size:13.5px;line-height:1.5;color:rgba(255,255,255,0.75);margin-top:5px}
 .empty{text-align:center;padding:50px 20px;color:rgba(255,255,255,0.28);font-size:13px;line-height:1.6}
 .empty-icon{font-size:36px;margin-bottom:12px}
 .error-btn{margin-top:14px;display:inline-block;background:rgba(139,111,255,0.15);border:.5px solid rgba(139,111,255,0.35);border-radius:20px;padding:8px 18px;color:var(--accent2);font-size:13px;cursor:pointer}
@@ -908,11 +914,37 @@ function updateStats(notes){
   const sr=new Set(notes.map(n=>n['Source']||'').filter(Boolean)).size;
   document.getElementById('stats').innerHTML=`<div class="stat"><div class="stat-n">${notes.length}</div><div class="stat-l">notes</div></div><div class="stat"><div class="stat-n">${th}</div><div class="stat-l">thèmes</div></div><div class="stat"><div class="stat-n">${sr}</div><div class="stat-l">sources</div></div>`;
 }
-function render(){
+function renderNotes(){
   const notes=filtered();updateStats(notes);
   const c=document.getElementById('content');
   if(!notes.length){c.innerHTML='<div class="empty"><div class="empty-icon">🔍</div>Aucune note trouvée.</div>';return}
   if(currentView==='table')renderTable(notes,c);else renderList(notes,c);
+}
+function render(){renderNotes();decorerRecherche()}
+/* Chercher : « Tes notes » (la recherche habituelle) puis « Tes livres » (réponse Gemini sur la bibliothèque, uniquement quand on cherche) */
+const LIVRES={q:'',items:[],t:0,cache:new Map(),n:0};
+function decorerRecherche(){
+  const c=document.getElementById('content');if(!c)return;
+  c.querySelectorAll('.res-h,.livres').forEach(e=>e.remove());
+  const q=document.getElementById('search').value.trim();if(!q||currentView==='graph')return;
+  c.insertAdjacentHTML('afterbegin','<div class="res-h">Tes notes</div>');
+  if(LIVRES.q===q&&LIVRES.items.length){
+    c.insertAdjacentHTML('beforeend',`<div class="livres"><div class="res-h">Tes livres</div>${LIVRES.items.map(l=>`<div class="livre"><div class="livre-t">${esc(l.titre)}</div>${l.auteur?`<div class="livre-a">${esc(l.auteur)}</div>`:''}<div class="livre-r">${esc(l.raison)}</div></div>`).join('')}</div>`);
+  }
+}
+function chercherLivres(v){
+  clearTimeout(LIVRES.t);const q=(v||'').trim();LIVRES.n++;
+  if(q.length<3){LIVRES.q='';LIVRES.items=[];return}
+  if(LIVRES.cache.has(q)){LIVRES.q=q;LIVRES.items=LIVRES.cache.get(q);return}
+  LIVRES.t=setTimeout(async()=>{
+    const my=LIVRES.n;
+    try{
+      const r=await(await fetch('/api/livres?q='+encodeURIComponent(q))).json();
+      if(!r.success)return;
+      LIVRES.cache.set(q,r.livres||[]);
+      if(my===LIVRES.n&&document.getElementById('search').value.trim()===q){LIVRES.q=q;LIVRES.items=r.livres||[];decorerRecherche()}
+    }catch(e){}
+  },700);
 }
 function noteIdx(n){
   let idx=allNotes.indexOf(n);
@@ -969,8 +1001,8 @@ function handleExportOverlayClick(e){if(e.target===document.getElementById('expo
 function setView(v){currentView=v;document.getElementById('btn-table').classList.toggle('on',v==='table');document.getElementById('btn-list').classList.toggle('on',v==='list');render()}
 function setTheme(t){activeTheme=t;buildTabs();render()}
 function setSource(s){activeSource=s;buildChips();render()}
-function onSearch(v){document.getElementById('search-clear').style.display=v?'flex':'none';render()}
-function clearSearch(){document.getElementById('search').value='';document.getElementById('search-clear').style.display='none';render()}
+function onSearch(v){document.getElementById('search-clear').style.display=v?'flex':'none';chercherLivres(v);render()}
+function clearSearch(){document.getElementById('search').value='';document.getElementById('search-clear').style.display='none';chercherLivres('');render()}
 function setNav(a){['notes','search','export','graph'].forEach(n=>{document.getElementById('ni-'+n).classList.toggle('on',n===a)});if(a!=='graph'){document.getElementById('graph-screen').classList.remove('on');carteDeactivate();_mainDisplay(true)}}
 function focusSearch(){setNav('search');document.getElementById('search').focus()}
 function showNotes(){setNav('notes')}

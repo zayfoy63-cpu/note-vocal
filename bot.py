@@ -3,6 +3,7 @@ import json
 import re
 import tempfile
 import threading
+import time
 import io
 import traceback
 import asyncio
@@ -1711,6 +1712,161 @@ def charger_carte() -> dict:
     return construire_carte(ss.sheet1.get_all_records(), lire(GRAPH_SHEET_NAME),
                             lire(SOUS_THEMES_SHEET_NAME), lire(LIENS_SHEET_NAME))
 
+# ── Bibliothèque de livres (stockage seul ; visible uniquement dans les réponses de « Chercher ») ───────────────
+
+LIVRES_SHEET_NAME = "Livres"
+LIVRES_COLONNES = ["Titre", "Auteur", "Editeur", "Langue"]
+LIVRES_MAX = 5
+# Liste de départ, écrite une seule fois si la feuille est vide. Cases vides = information inconnue (rien n'est inventé).
+LIVRES_INITIAUX = """
+Tout sur l'économie (ou presque) | | Payot | français
+Père riche, père pauvre | Robert T. Kiyosaki | | français
+Power (Les 48 lois du pouvoir) | Robert Greene | | français
+Avoir le courage de ne pas être aimé | Ichiro Kishimi, Fumitake Koga | | français
+Avoir le courage (2e livre, titre à compléter) | Ichiro Kishimi, Fumitake Koga | | français
+Ikigai et philosophie japonaise | Tetsugaku Group | | français
+Le Chat philosophe | Kwong Kwen Chan | | français
+Allah n'est pas obligé | Ahmadou Kourouma | Points | français
+Gaza, au carrefour de l'histoire | | | français
+Savoir investir en Bourse avec Internet | Rodolphe Vial | | français
+La Psychologie de l'argent | Morgan Housel | | français
+Comment payer moins d'impôts ? | | | français
+Ce livre n'existe pas | | | français
+Le Bouquin des méchancetés | François-Xavier Testu | Bouquins | français
+La Monnaie et ses mécanismes | Dominique Plihon | | français
+Ces gestes qui vous trahissent | Joseph Messinger | | français
+Libérez votre cerveau ! | Idriss Aberkane | Pocket | français
+Comment se faire des amis | Dale Carnegie | | français
+Soufi, mon amour | Elif Shafak | 10/18 | français
+Les 7 lois spirituelles du vrai bonheur | Deepak Chopra | | français
+Carthage | Khaled Melliti | Tempus | français
+Moins ! | Kōhei Saitō | Seuil | français
+Introduction à la civilisation musulmane | Mustayeen Ahmed Khan | Albouraq | français
+La Femme de ménage | Freida McFadden | City | français
+Japonais (méthode) | | | français
+Muhammad, l'ultime joyau de la Prophétie | Safiyyu Ar-Rahman Al-Mubarakfuri | | français
+Les Misérables (2 tomes) | Victor Hugo | Flammarion | français
+L'Histoire de l'islam (3 tomes) | | | français / arabe
+Da Vinci Code | Dan Brown | | français
+Secret des secrets | Dan Brown | Le Livre de Poche | français
+Ne sois pas triste | Dr Aidh El-Qarni | IIPH | français
+Prophète (récit, trad. Nabil Aliwan, relecture Rachid Ozi) | | Tawbah | français
+Escape game Arsène Lupin (Mes petites énigmes) | | | français
+Prophéties et signes de la fin du monde | | Orientica | français
+La Vie des Prophètes en Islam (histoires expliquées aux jeunes) | Jawad | | français
+Au-delà des caricatures, le vrai visage du Prophète Mohammad | | | français
+Il était une fois un homme, une femme… | Myriam Lakhdar-Bounamcha | | français
+Ils se marièrent et eurent beaucoup de surprises | Myriam Lakhdar-Bounamcha | | français
+Les Intrigues du Diable | | Tawbah | français
+L'Incohérence des philosophes | Al-Ghazâlî | | français
+Le Sens des versets du Saint Qour'ân | | Darussalam | français / arabe
+Aysar at-Tafâsîr, tome 1 | As'ad Mahmûd Hawmad | | arabe
+L'Esprit de l'Âme | | Tawbah | français
+Le Comte de Monte-Cristo | Alexandre Dumas | | français
+L'Islam fondateur de la science | | | français
+Le Livre de la Zakât | M. Brahami | | français
+Neurosciences | | Contre-dires | français
+Vingt mille lieues sous les mers | Jules Verne | | français
+Le Rêve / La Bête humaine | Émile Zola | | français
+Qui est coupable ? | Hazell Ward | | français
+L'Art de la guerre | Sun Tzu | | français
+A.B.C. contre Poirot | Agatha Christie | | français
+"""
+
+def _livres_initiaux() -> list:
+    out = []
+    for ligne in LIVRES_INITIAUX.strip().splitlines():
+        champs = [c.strip() for c in ligne.split("|")]   # aucun titre ne contient « | »
+        if len(champs) != 4:
+            raise ValueError(f"liste de livres mal formée : {ligne!r}")
+        out.append(champs)
+    return out
+
+_livres_lock = threading.Lock()
+
+def init_livres_sheet():
+    """Crée la feuille 'Livres' (4 colonnes) si absente. La remplit avec la liste de départ UNIQUEMENT si elle ne contient
+    aucun livre (jamais de doublon, jamais d'écrasement de ce qui a été modifié ensuite). Retourne la feuille."""
+    with _livres_lock:
+        ss = _get_spreadsheet()
+        try:
+            ws = ss.worksheet(LIVRES_SHEET_NAME)
+        except gspread.exceptions.WorksheetNotFound:
+            ws = ss.add_worksheet(title=LIVRES_SHEET_NAME, rows=100, cols=len(LIVRES_COLONNES))
+            print("📚 feuille « Livres » créée")
+        _assurer_colonnes(ws, len(LIVRES_COLONNES))
+        valeurs = ws.get_all_values()
+        if not valeurs or [c.strip() for c in valeurs[0][:4]] != LIVRES_COLONNES:
+            ws.update("A1:D1", [LIVRES_COLONNES])
+        if not any(any(c.strip() for c in ligne) for ligne in valeurs[1:]):
+            lignes = _livres_initiaux()
+            if getattr(ws, "row_count", 0) < len(lignes) + 1:
+                ws.add_rows(len(lignes) + 1 - ws.row_count)
+            ws.update(f"A2:D{len(lignes) + 1}", lignes)
+            print(f"📚 feuille « Livres » remplie une fois : {len(lignes)} livres")
+        return ws
+
+_livres_cache = {"t": 0.0, "livres": []}
+
+def get_livres(maxi_age: float = 60.0) -> list:
+    """[{'Titre','Auteur','Editeur','Langue'}] depuis la feuille (mémorisé 60 s). Lignes sans titre ignorées."""
+    if time.time() - _livres_cache["t"] > maxi_age:
+        lignes = init_livres_sheet().get_all_records()
+        _livres_cache.update(t=time.time(), livres=[
+            {k: _txt(r.get(k)) for k in LIVRES_COLONNES} for r in lignes if _txt(r.get("Titre"))])
+    return _livres_cache["livres"]
+
+def _choisir_livres(question: str, livres: list) -> list:
+    """Un appel Gemini : au plus 5 livres DE LA LISTE utiles pour la question, chacun avec une phrase.
+    -> [{'titre','auteur','raison'}] ; liste vide s'il n'y a rien d'utile. Jamais de livre hors liste."""
+    if not livres or not _txt(question):
+        return []
+    catalogue = "\n".join(f"{i} | {l['Titre']} | {l['Auteur']} | {l['Editeur']}" for i, l in enumerate(livres, 1))
+    prompt = (
+        "Tu aides à retrouver, dans la bibliothèque personnelle d'une personne, les livres qui peuvent répondre à sa question.\n"
+        f"Question : {json.dumps(_txt(question)[:300], ensure_ascii=False)}\n\n"
+        "Bibliothèque (format : numéro | titre | auteur | éditeur) :\n" + catalogue + "\n\n"
+        f"RÈGLES : choisis AU PLUS {LIVRES_MAX} livres de CETTE liste, jamais un livre qui n'y figure pas. "
+        "Base-toi uniquement sur le titre et l'auteur. Ne cite aucun chapitre, aucune page, aucun passage. "
+        "Pour chaque livre, UNE phrase en français qui explique pourquoi il peut aider. "
+        "S'il n'y a aucun livre vraiment utile, renvoie une liste vide : ne force jamais un choix.\n"
+        "Réponds UNIQUEMENT avec du JSON : [{\"numero\": 3, \"raison\": \"…\"}] (ou [] si aucun).")
+    reponse = client_gemini.models.generate_content(model=GEMINI_MODEL, contents=prompt)
+    brut = _parser_json_gemini(reponse.text or "[]")
+    if isinstance(brut, dict):
+        brut = next((v for v in brut.values() if isinstance(v, list)), [])
+    out, vus = [], set()
+    for it in brut if isinstance(brut, list) else []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            n = int(float(it.get("numero", it.get("n", it.get("id")))))
+        except (TypeError, ValueError):
+            continue
+        raison = re.sub(r"\s+", " ", _txt(it.get("raison", it.get("reason", ""))))
+        if not (1 <= n <= len(livres)) or n in vus or not raison:
+            continue
+        vus.add(n)
+        l = livres[n - 1]
+        out.append({"titre": l["Titre"], "auteur": l["Auteur"], "raison": raison})
+        if len(out) >= LIVRES_MAX:
+            break
+    return out
+
+@flask_app.route("/api/livres")
+def api_livres():
+    """Bloc « Tes livres » de Chercher : ?q=question -> {"livres": [{titre, auteur, raison}]} (vide si rien d'utile)."""
+    q = _txt(request.args.get("q"))
+    try:
+        livres = get_livres()
+        if not q or not livres:
+            return jsonify({"success": True, "livres": []})
+        _resoudre_modele_gemini()
+        return jsonify({"success": True, "livres": _choisir_livres(q, livres)})
+    except Exception as e:
+        print(f"❌ /api/livres\n{traceback.format_exc()}")
+        return jsonify({"success": False, "error": f"{type(e).__name__}: {e}"}), 500
+
 @flask_app.route("/api/carte")
 def api_carte():
     try:
@@ -2410,6 +2566,12 @@ async def callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     threading.Thread(target=_resoudre_modele_gemini, daemon=True).start()
+    def _preparer_livres():
+        try:
+            init_livres_sheet()
+        except Exception as e:
+            print(f"⚠️ feuille Livres : {type(e).__name__}: {e}")
+    threading.Thread(target=_preparer_livres, daemon=True).start()
     t = threading.Thread(target=run_flask, daemon=True)
     t.start()
     app = Application.builder().token(os.environ["TELEGRAM_TOKEN"]).build()
