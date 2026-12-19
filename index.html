@@ -126,6 +126,9 @@ td.bold{font-weight:600}
 .gwarn{display:none;max-width:320px;margin:10px auto 0;text-align:left;font-size:12px;line-height:1.5;color:#FBBF24;background:rgba(251,191,36,0.08);border:.5px solid rgba(251,191,36,0.3);border-radius:10px;padding:8px 12px}
 .gwarn div+div{margin-top:4px}
 .gmore{display:block;margin:6px auto 0;padding:10px 20px;background:rgba(139,111,255,0.15);border:.5px solid rgba(139,111,255,0.35);border-radius:20px;color:var(--accent2);font-size:13px;cursor:pointer}
+.gitem{cursor:pointer}
+.gdetail{display:none;margin:-2px 0 6px;padding:8px 12px;background:rgba(139,111,255,0.08);border-radius:0 0 10px 10px;font-size:12px;line-height:1.5;color:rgba(255,255,255,0.75)}
+.gdetail-note{margin-top:3px;color:rgba(255,255,255,0.4);font-size:11.5px}
 .grow{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;margin-bottom:6px;background:rgba(255,255,255,0.05);border-radius:10px;font-size:13px}
 .grow span:last-child{color:var(--accent2)}
 .nav{position:fixed;bottom:0;left:0;right:0;background:rgba(22,18,48,0.97);border-top:.5px solid rgba(255,255,255,0.07);display:flex;padding:8px 0;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:20;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
@@ -329,10 +332,18 @@ function showGraph(){setNav('graph');_mainDisplay(false);document.getElementById
 const GRAPH_PAGE=30;let graphRows=[],graphShown=0;
 function renderGraphRows(){
   const l=document.getElementById('glist'),m=document.getElementById('gmore');
-  l.innerHTML=graphRows.slice(0,graphShown).map(r=>`<div class="grow"><span>Note ${esc(r.Note_ID)}</span><span>${esc(r.Sous_theme)}</span></div>`).join('');
+  l.innerHTML=graphRows.slice(0,graphShown).map((r,i)=>`<div class="gitem" onclick="toggleDetail(${i})"><div class="grow"><span>Note ${esc(r.Note_ID)}</span><span>${esc(r.Sous_theme)}</span></div><div class="gdetail" id="gd-${i}"></div></div>`).join('');
   const reste=graphRows.length-graphShown;
   m.style.display=reste>0?'block':'none';
   if(reste>0)m.textContent=`Voir plus (${reste})`;
+}
+function toggleDetail(i){
+  const e=document.getElementById('gd-'+i);if(!e)return;
+  if(e.style.display==='block'){e.style.display='none';return}
+  const r=graphRows[i]||{},n=allNotes[Number(r.Note_ID)-2];
+  const det=`<div><b>Détail :</b> ${esc(r.Detail||'—')}</div>`;
+  e.innerHTML=det+(n?`<div class="gdetail-note">${esc(coupe(titreComplet(n),90))}</div>`:'');
+  e.style.display='block';
 }
 function voirPlusGraphe(){graphShown=Math.min(graphShown+GRAPH_PAGE,graphRows.length);renderGraphRows()}
 function showGraphWarnings(w,id){
@@ -396,7 +407,7 @@ async function genererGraphe(){
       txt.textContent=s.total?`${s.done} / ${s.total} notes (${pct}%)`:(s.phase||'Lecture des notes…');
       showGraphWarnings(s.warnings);
       if(s.error)throw new Error(s.error);
-      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓'+(s.fusions!=null?` · ${s.fusions} fusion${s.fusions>1?'s':''}`:'');break}
+      if(s.finished&&!s.running){fill.style.width='100%';txt.textContent='Terminé ✓'+(s.fusions!=null?` · ${s.fusions} fusion${s.fusions>1?'s':''}`:'')+(s.groupes?` · ${s.groupes} groupe${s.groupes>1?'s':''}`:'');break}
     }
     loadGraph();
   }catch(e){txt.textContent='Erreur : '+e.message}

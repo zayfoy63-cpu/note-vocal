@@ -92,6 +92,15 @@ THEMES_PRINCIPAUX = [
     "Philosophie", "Religion", "Psychologie", "Économie", "Finance",
     "Histoire", "Sciences", "Développement personnel", "Politique", "Référence"
 ]
+def _env_int(nom: str, defaut: int, mini: int = 1) -> int:
+    try:
+        return max(mini, int(os.environ.get(nom, defaut)))
+    except (TypeError, ValueError):
+        return defaut
+
+# Regroupement des sous-thèmes (surchargeables par variables d'environnement, sans toucher au code)
+GROUPES_MAX = _env_int("GROUPES_MAX", 15)                       # nombre maximum de groupes pour toute la base
+MIN_NOTES_PAR_GROUPE = _env_int("MIN_NOTES_PAR_GROUPE", 3)      # taille minimale visée d'un groupe (en notes)
 notes_en_attente = {}
 
 # ── Google Sheets ─────────────────────────────────────────────────────────────
@@ -134,15 +143,20 @@ def delete_row(row_index: int):
 # ── Graphe de connaissance ────────────────────────────────────────────────────
 
 GRAPH_SHEET_NAME = "Graphe"
-GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien"]
+GRAPH_COLONNES = ["Note_ID", "Sous_theme", "Concepts_cles", "Notes_liees", "Type_lien", "Raison_lien", "Detail"]  # Sous_theme = groupe large, Detail = sous-thème fin
 GRAPH_BATCH = 40
-graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": [], "phase": "", "fusions": 0}
+graph_job = {"running": False, "done": 0, "total": 0, "error": None, "finished": False, "warnings": [], "phase": "", "fusions": 0, "groupes": 0}
 graph_lock = threading.Lock()
 
 def _get_spreadsheet():
     creds_dict = json.loads(os.environ["GOOGLE_CREDENTIALS"])
     creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
     return gspread.authorize(creds).open_by_key(os.environ["SPREADSHEET_ID"])
+
+def _assurer_colonnes(ws, n: int):
+    """Agrandit la feuille si elle a moins de n colonnes (sinon l'écriture des en-têtes dépasse la grille)."""
+    if getattr(ws, "col_count", n) < n:
+        ws.add_cols(n - ws.col_count)
 
 def init_graph_sheet():
     """Crée la feuille 'Graphe' si absente (avec ses en-têtes) et la retourne."""
@@ -151,8 +165,9 @@ def init_graph_sheet():
         ws = ss.worksheet(GRAPH_SHEET_NAME)
     except gspread.exceptions.WorksheetNotFound:
         ws = ss.add_worksheet(title=GRAPH_SHEET_NAME, rows=1000, cols=len(GRAPH_COLONNES))
+    _assurer_colonnes(ws, len(GRAPH_COLONNES))
     if ws.row_values(1) != GRAPH_COLONNES:
-        ws.update("A1:F1", [GRAPH_COLONNES])
+        ws.update("A1:G1", [GRAPH_COLONNES])
     return ws
 
 def get_graph_rows() -> list:
@@ -255,17 +270,18 @@ async def _fusionner_sous_themes(compte: dict) -> dict:
     return table
 
 SOUS_THEMES_SHEET_NAME = "Sous_themes"
-SOUS_THEMES_COLONNES = ["Nom", "Theme_principal", "Nb_notes"]
+SOUS_THEMES_COLONNES = ["Nom", "Theme_principal", "Nb_notes", "Niveau", "Parent"]
 
 def init_sous_themes_sheet():
-    """Crée la feuille 'Sous_themes' (liste officielle) si absente, avec ses en-têtes, et la retourne."""
+    """Crée la feuille 'Sous_themes' (groupes + détails) si absente, avec ses en-têtes, et la retourne."""
     ss = _get_spreadsheet()
     try:
         ws = ss.worksheet(SOUS_THEMES_SHEET_NAME)
     except gspread.exceptions.WorksheetNotFound:
         ws = ss.add_worksheet(title=SOUS_THEMES_SHEET_NAME, rows=500, cols=len(SOUS_THEMES_COLONNES))
+    _assurer_colonnes(ws, len(SOUS_THEMES_COLONNES))
     if ws.row_values(1) != SOUS_THEMES_COLONNES:
-        ws.update("A1:C1", [SOUS_THEMES_COLONNES])
+        ws.update("A1:E1", [SOUS_THEMES_COLONNES])
     return ws
 
 def _cle_nom(nom: str) -> str:
@@ -284,36 +300,214 @@ def _aligner_sur_officiel(nom: str, par_cle: dict) -> str:
             return orig
     return nom
 
-def _lignes_sous_themes(classement: dict, notes: list) -> list:
-    """[[Nom, Theme_principal, Nb_notes]] depuis {note_id: sous_theme}, trié par nombre de notes décroissant."""
-    compte, themes = {}, {}
-    for nid, st in classement.items():
-        compte[st] = compte.get(st, 0) + 1
-        th = _txt(notes[nid - 2].get("Thème")) if 0 <= nid - 2 < len(notes) else ""
-        d = themes.setdefault(st, {})
-        d[th or "Autre"] = d.get(th or "Autre", 0) + 1
-    return [[st, max(themes[st], key=themes[st].get), c]
-            for st, c in sorted(compte.items(), key=lambda x: (-x[1], x[0]))]
+# ── Modèle de données du graphe ───────────────────────────────────────────────
+# details : {note_id: détail fin}  (ex : "Médecine arabe")        -> colonne Graphe.Detail
+# parent  : {détail: groupe large} (ex : "Sciences arabes")        -> colonne Graphe.Sous_theme
+# Un détail absent de `parent` est « orphelin » (pas encore rattaché) : Sous_theme = détail en attendant.
 
-def _ecrire_feuilles_graphe(ws, ws_st, classement: dict, notes: list, existants: dict):
-    """Réécrit Graphe (en conservant les colonnes de liens existantes) et Sous_themes (nombre de notes à jour)."""
+def _theme_note(notes: list, nid: int) -> str:
+    return (_txt(notes[nid - 2].get("Thème")) if 0 <= nid - 2 < len(notes) else "") or "Autre"
+
+def _stats_details(details: dict, notes: list):
+    """-> ({détail: nb_notes}, {détail: {thème: nb}})"""
+    nb, th = {}, {}
+    for nid, d in details.items():
+        nb[d] = nb.get(d, 0) + 1
+        t = th.setdefault(d, {})
+        tn = _theme_note(notes, nid)
+        t[tn] = t.get(tn, 0) + 1
+    return nb, th
+
+def _principal(compte: dict) -> str:
+    return max(compte, key=lambda k: (compte[k], k)) if compte else "Autre"
+
+def _lignes_sous_themes(details: dict, parent: dict, notes: list) -> list:
+    """[[Nom, Theme_principal, Nb_notes, Niveau, Parent]] : d'abord les groupes, puis les détails (triés par groupe)."""
+    nb, th = _stats_details(details, notes)
+    g_nb, g_th = {}, {}
+    for d, n in nb.items():
+        g = parent.get(d)
+        if not g:
+            continue
+        g_nb[g] = g_nb.get(g, 0) + n
+        for t, c in th[d].items():
+            g_th.setdefault(g, {})
+            g_th[g][t] = g_th[g].get(t, 0) + c
+    lignes = [[g, _principal(g_th[g]), c, "groupe", ""] for g, c in sorted(g_nb.items(), key=lambda x: (-x[1], x[0]))]
+    for d in sorted(nb, key=lambda d: (parent.get(d) or "\uffff", -nb[d], d)):
+        lignes.append([d, _principal(th[d]), nb[d], "detail", parent.get(d, "")])
+    return lignes
+
+def _ecrire_feuilles_graphe(ws, ws_st, details: dict, parent: dict, notes: list, existants: dict):
+    """Réécrit Graphe (Sous_theme = groupe, Detail = sous-thème fin ; colonnes de liens conservées) et Sous_themes."""
     rows = []
-    for nid in sorted(classement):
+    for nid in sorted(details):
+        d = details[nid]
         e = existants.get(str(nid), {})
-        rows.append([nid, classement[nid], _txt(e.get("Concepts_cles")), _txt(e.get("Notes_liees")),
-                     _txt(e.get("Type_lien")), _txt(e.get("Raison_lien"))])
-    ws.batch_clear(["A2:F"])
+        rows.append([nid, parent.get(d) or d, _txt(e.get("Concepts_cles")), _txt(e.get("Notes_liees")),
+                     _txt(e.get("Type_lien")), _txt(e.get("Raison_lien")), d])
+    ws.batch_clear(["A2:G"])
     if rows:
-        ws.update(f"A2:F{len(rows) + 1}", rows)
-    lignes = _lignes_sous_themes(classement, notes)
-    ws_st.batch_clear(["A2:C"])
+        ws.update(f"A2:G{len(rows) + 1}", rows)
+    lignes = _lignes_sous_themes(details, parent, notes)
+    ws_st.batch_clear(["A2:E"])
     if lignes:
-        ws_st.update(f"A2:C{len(lignes) + 1}", lignes)
+        ws_st.update(f"A2:E{len(lignes) + 1}", lignes)
+
+def _charger_classement(notes: list, lignes_graphe: list, lignes_officiel: list):
+    """Relit l'état persistant. -> (details {nid: détail}, parent {détail: groupe}, noms de détails officiels).
+    Ligne sans Detail = ancien format (Sous_theme = sous-thème fin, sans groupe). Sous-thème vide ou égal au thème = non classée."""
+    groupes_off = {_txt(r.get("Nom")) for r in lignes_officiel
+                   if _txt(r.get("Niveau")).lower() == "groupe" and _txt(r.get("Nom"))}
+    details_off = [_txt(r.get("Nom")) for r in lignes_officiel
+                   if _txt(r.get("Nom")) and _txt(r.get("Niveau")).lower() in ("", "detail", "détail")]
+    details, votes = {}, {}
+    for r in lignes_graphe:
+        m = re.fullmatch(r"(\d+)(?:\.0+)?", _txt(r.get("Note_ID")))
+        st, det = _txt(r.get("Sous_theme")), _txt(r.get("Detail"))
+        if not m or not (st or det):
+            continue
+        nid = int(m.group(1))
+        if not (2 <= nid < len(notes) + 2):  # note supprimée
+            continue
+        d = det or st
+        if d.casefold() == _theme_note(notes, nid).casefold():  # ancien « secours » : à refaire
+            continue
+        details[nid] = d
+        if det and st in groupes_off:
+            votes.setdefault(det, {})
+            votes[det][st] = votes[det].get(st, 0) + 1
+    parent = {d: max(v, key=lambda g: (v[g], g)) for d, v in votes.items()}
+    return details, parent, details_off
+
+def _limiter_groupes(parent: dict, nb: dict, th: dict, maximum: int) -> int:
+    """Garantit len(groupes) <= maximum : le plus petit groupe est absorbé par le plus gros groupe de même thème
+    principal (sinon le plus gros). Retourne le nombre de groupes absorbés."""
+    absorbes = 0
+    def taille(g):
+        return sum(nb.get(d, 0) for d, p in parent.items() if p == g)
+    def theme(g):
+        c = {}
+        for d, p in parent.items():
+            if p == g:
+                for t, n in th.get(d, {}).items():
+                    c[t] = c.get(t, 0) + n
+        return _principal(c)
+    while len(set(parent.values())) > maximum:
+        groupes = sorted(set(parent.values()), key=lambda g: (taille(g), g))
+        petit, autres = groupes[0], groupes[1:]
+        meme = [g for g in autres if theme(g) == theme(petit)]
+        cible = max(meme or autres, key=lambda g: (taille(g), g))
+        for d, p in list(parent.items()):
+            if p == petit:
+                parent[d] = cible
+        absorbes += 1
+    return absorbes
+
+async def _regrouper_details(details: dict, parent: dict, notes: list) -> dict:
+    """Passe de regroupement : rattache les détails à des groupes larges (au plus GROUPES_MAX pour toute la base).
+    - aucun groupe encore (première fois / ?force=1) : regroupement complet de tous les détails ;
+    - sinon : seuls les détails orphelins (nouveaux) sont rattachés, en réutilisant d'abord les groupes existants.
+    Un seul appel Gemini, et aucun s'il n'y a rien à rattacher. Retourne le nouveau `parent` (inchangé en cas d'échec)."""
+    nb, th = _stats_details(details, notes)
+    parent = {d: g for d, g in parent.items() if d in nb}
+    orphelins = [d for d in nb if d not in parent]
+    if not orphelins:
+        return parent
+    complet = not parent
+    fiche = lambda d: {"detail": d, "notes": nb[d], "theme": _principal(th[d])}
+    if complet:
+        a_placer = sorted(nb, key=lambda d: (-nb[d], d))
+        prompt = (
+            "Voici les sous-thèmes détaillés (« détails ») d'une base de notes : nom, nombre de notes, thème principal.\n"
+            f"Regroupe-les en groupes larges (nom court de 2 à 4 mots, en français), AU PLUS {GROUPES_MAX} groupes pour TOUTE la base "
+            "(exemple : « Médecine arabe », « Astronomie arabe » et « Mathématiques arabes » -> « Sciences arabes »).\n"
+            "RÈGLES :\n"
+            f"- Chaque groupe doit réunir au moins {MIN_NOTES_PAR_GROUPE} notes (somme des notes de ses détails) quand c'est possible.\n"
+            "- Rattache les détails à 1 seule note au groupe le plus proche. Ne crée pas de groupe de moins de 2 notes, "
+            "sauf si le sujet est vraiment isolé.\n"
+            "- Ne mélange pas des sujets sans rapport juste pour atteindre le minimum.\n"
+            "- Chaque détail de la liste apparaît exactement une fois dans ta réponse.\n"
+            "- Réponds UNIQUEMENT avec un objet JSON {\"détail\": \"groupe\"}.\n\n"
+            + json.dumps([fiche(d) for d in a_placer], ensure_ascii=False)
+        )
+    else:
+        a_placer = sorted(orphelins, key=lambda d: (-nb[d], d))
+        groupes = {}
+        for d, g in parent.items():
+            groupes.setdefault(g, []).append(d)
+        existants = {g: sorted(ds, key=lambda d: (-nb[d], d))[:12] for g, ds in groupes.items()}
+        prompt = (
+            "Une base de notes est organisée en GROUPES larges contenant des sous-thèmes détaillés (« détails »).\n"
+            "Rattache chaque détail NOUVEAU de la liste « à placer » à un groupe.\n"
+            "RÈGLES :\n"
+            "- Réutilise EXACTEMENT un groupe existant dès qu'il convient.\n"
+            f"- Ne crée un nouveau groupe (nom de 2 à 4 mots) que si AUCUN groupe existant ne convient. Il y a {len(groupes)} groupes "
+            f"et le maximum pour toute la base est {GROUPES_MAX}. Ne crée JAMAIS un nom proche d'un groupe existant.\n"
+            "- Réponds UNIQUEMENT avec un objet JSON {\"détail\": \"groupe\"} couvrant tous les détails à placer.\n\n"
+            f"Groupes existants (avec quelques-uns de leurs détails) : {json.dumps(existants, ensure_ascii=False)}\n\n"
+            f"À placer : {json.dumps([fiche(d) for d in a_placer], ensure_ascii=False)}"
+        )
+    mode = "complet" if complet else f"incrémental ({len(a_placer)} orphelin(s))"
+    print(f"🧩 regroupement {mode} : {len(nb)} détails, prompt ({len(prompt)} car.) :\n{prompt[:500]}")
+    try:
+        response = await asyncio.wait_for(
+            asyncio.to_thread(client_gemini.models.generate_content, model=GEMINI_MODEL, contents=prompt),
+            timeout=120)
+        brut_txt = response.text or ""
+        print(f"🧩 regroupement réponse brute :\n{brut_txt[:1500]}")
+        brut = _parser_json_gemini(brut_txt) if "{" in brut_txt else None
+        if not isinstance(brut, dict):
+            raise ValueError("la réponse n'est pas un objet JSON")
+    except Exception as e:
+        detail = _decrire_erreur_gemini(e) if hasattr(e, "code") else f"{type(e).__name__}: {e}"
+        print(f"⚠️ regroupement échoué : {detail}\n{traceback.format_exc()}")
+        with graph_lock:
+            graph_job["warnings"].append(
+                f"regroupement en groupes : réponse Gemini invalide ou erreur ({detail[:300]}), "
+                f"{len(orphelins)} détails sans groupe (réessayé à la prochaine génération)")
+        return parent
+
+    cles = {_cle_nom(d): d for d in a_placer}
+    propose = {}
+    for k, v in brut.items():
+        d = cles.get(_cle_nom(_txt(k)))
+        if d and isinstance(v, str) and _txt(v):
+            propose[d] = _txt(v)
+    par_cle = {_cle_nom(g): g for g in set(parent.values())}
+    nouveaux = set()
+    nouveau = dict(parent)
+    refus = 0
+    for d in a_placer:
+        g = propose.get(d)
+        if not g:
+            continue
+        g = _aligner_sur_officiel(g, par_cle)
+        if g not in set(nouveau.values()):
+            if not complet and len(set(nouveau.values())) >= GROUPES_MAX:
+                refus += 1  # plafond atteint : ce détail reste orphelin
+                continue
+            nouveaux.add(g)
+            par_cle[_cle_nom(g)] = g
+        nouveau[d] = g
+    forces = _limiter_groupes(nouveau, nb, th, GROUPES_MAX)
+    manquants = [d for d in a_placer if d not in nouveau]
+    print(f"🧩 regroupement : {len(set(nouveau.values()))} groupes, {len(nouveaux)} nouveau(x), "
+          f"{forces} absorbé(s) pour respecter GROUPES_MAX={GROUPES_MAX}, {len(manquants)} non placé(s)")
+    with graph_lock:
+        if forces:
+            graph_job["warnings"].append(f"regroupement : {forces} petit(s) groupe(s) absorbé(s) pour respecter la limite de {GROUPES_MAX} groupes")
+        if refus:
+            graph_job["warnings"].append(f"regroupement : limite de {GROUPES_MAX} groupes atteinte, {refus} détail(s) non rattaché(s) (GROUPES_MAX est réglable)")
+        if manquants and not refus:
+            graph_job["warnings"].append(f"regroupement : {len(manquants)} détail(s) absents de la réponse Gemini, réessayés à la prochaine génération")
+    return nouveau
 
 async def generer_sous_themes(force: bool = False) -> dict:
-    """Classe en sous-thèmes les notes qui n'en ont pas encore (Gemini), en réutilisant la liste officielle
-    (feuille Sous_themes), puis fusionne les quasi-doublons. Les notes déjà classées ne sont recalculées que si force=True.
-    Écrit Graphe et Sous_themes. Retourne {note_id: sous_theme}. Note_ID = numéro de ligne dans la feuille principale."""
+    """Classe en sous-thèmes détaillés les notes qui n'en ont pas encore (Gemini), fusionne les quasi-doublons,
+    puis regroupe les détails en au plus GROUPES_MAX groupes larges. Graphe : Sous_theme = groupe, Detail = détail fin ;
+    Sous_themes : groupes + détails (Niveau, Parent). Les notes déjà classées ne sont recalculées que si force=True.
+    Retourne {note_id: groupe}. Note_ID = numéro de ligne de la note dans la feuille principale."""
     notes = await asyncio.to_thread(get_all_notes)
     ws = await asyncio.to_thread(init_graph_sheet)
     ws_st = await asyncio.to_thread(init_sous_themes_sheet)
@@ -322,30 +516,15 @@ async def generer_sous_themes(force: bool = False) -> dict:
     lignes_officiel = await asyncio.to_thread(ws_st.get_all_records)
     existants = {_txt(r.get("Note_ID")): r for r in lignes_graphe}
 
-    # Notes déjà classées (un sous-thème vide ou égal au thème = ancien secours, donc à refaire)
-    classement = {}
-    for r in lignes_graphe:
-        m = re.fullmatch(r"(\d+)(?:\.0+)?", _txt(r.get("Note_ID")))
-        st = _txt(r.get("Sous_theme"))
-        if not m or not st:
-            continue
-        nid = int(m.group(1))
-        if not (2 <= nid < len(notes) + 2):  # note supprimée
-            continue
-        if st.casefold() == (_txt(notes[nid - 2].get("Thème")) or "Autre").casefold():
-            continue
-        classement[nid] = st
+    details, parent, details_off = _charger_classement(notes, lignes_graphe, lignes_officiel)
     if force:
-        classement = {}
-    a_faire = [(i + 2, n) for i, n in enumerate(notes) if (i + 2) not in classement]
+        details, parent = {}, {}
+    a_faire = [(i + 2, n) for i, n in enumerate(notes) if (i + 2) not in details]
 
-    # Liste officielle : feuille Sous_themes + sous-thèmes déjà présents dans Graphe
-    officiels = [_txt(r.get("Nom")) for r in lignes_officiel if _txt(r.get("Nom"))]
-    for st in classement.values():
-        if st not in officiels:
-            officiels.append(st)
+    # Liste officielle des détails : feuille Sous_themes + détails déjà présents dans Graphe
+    officiels = list(dict.fromkeys(details_off + list(details.values())))
     print(f"🧩 generer_sous_themes : {len(a_faire)} note(s) à classer sur {len(notes)} "
-          f"(force={force}), {len(officiels)} sous-thèmes officiels")
+          f"(force={force}), {len(officiels)} détails officiels, {len(set(parent.values()))} groupes")
     with graph_lock:
         graph_job.update(total=len(a_faire), done=0,
                          phase="Classement des nouvelles notes…" if a_faire else "Aucune nouvelle note à classer")
@@ -358,18 +537,21 @@ async def generer_sous_themes(force: bool = False) -> dict:
             f"{_txt(n.get('Donnée'))[:200]} | {_txt(n.get('Explication'))[:200]}"
             for nid, n in lot
         ]
+        par_groupe = {}
+        for d in officiels:
+            par_groupe.setdefault(parent.get(d, "(sans groupe)"), []).append(d)
         prompt = (
             "Tu organises une base de notes de connaissance. Pour CHAQUE note ci-dessous "
-            "(format : id | thème | source | donnée | explication), choisis un sous-thème court "
+            "(format : id | thème | source | donnée | explication), choisis un sous-thème détaillé court "
             "(2 à 4 mots, en français) PLUS PRÉCIS que le thème.\n"
             "RÈGLES :\n"
             "- Le sous-thème ne doit JAMAIS être le thème lui-même ni un synonyme du thème. "
             "Exemples : thème Histoire -> « Conquête du Maghreb », « Califat abbasside » ; "
             "thème Sciences -> « Astronomie arabe », « Neurosciences » ; jamais « Histoire » ou « Sciences ».\n"
-            "- Une LISTE OFFICIELLE de sous-thèmes existe (ci-dessous). Réutilise EXACTEMENT un sous-thème de cette liste "
-            "dès qu'il convient. Ne crée un nouveau sous-thème que si AUCUN ne convient, et ne crée JAMAIS un nom proche "
+            "- Une LISTE OFFICIELLE de sous-thèmes détaillés existe (ci-dessous, rangés par groupe). Réutilise EXACTEMENT un sous-thème "
+            "de cette liste dès qu'il convient. Ne crée un nouveau sous-thème que si AUCUN ne convient, et ne crée JAMAIS un nom proche "
             "d'un nom existant (mêmes mots-clés, singulier/pluriel, synonyme : « Jurisprudence rituelle » si « Jurisprudence islamique » existe).\n"
-            f"- Liste officielle : {json.dumps(officiels, ensure_ascii=False)}\n"
+            f"- Liste officielle par groupe : {json.dumps(par_groupe, ensure_ascii=False)}\n"
             "- Réponds UNIQUEMENT avec un objet JSON plat {\"<id>\": \"sous-thème\"} où <id> est le numéro "
             "exact de la première colonne (ex : {\"2\": \"Conquête du Maghreb\"}), couvrant toutes les notes.\n\n"
             + "\n".join(lignes)
@@ -401,7 +583,7 @@ async def generer_sous_themes(force: bool = False) -> dict:
             if not st or st.casefold() == theme.casefold():
                 nb_ignorees += 1  # pas de sous-thème enregistré : la note sera retraitée à la prochaine génération
                 continue
-            classement[nid] = st
+            details[nid] = st
             if st not in officiels:
                 officiels.append(st)
                 par_cle[_cle_nom(st)] = st
@@ -411,8 +593,8 @@ async def generer_sous_themes(force: bool = False) -> dict:
             with graph_lock:
                 graph_job["warnings"].append(
                     f"lot {num_lot} : {raison}, {nb_ignorees} notes non classées (retraitées à la prochaine génération)")
-        try:  # après chaque lot : Graphe + Sous_themes (nouveaux noms, Nb_notes) à jour
-            await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)
+        try:  # après chaque lot : Graphe + Sous_themes à jour (nouveaux détails sans groupe en attendant le regroupement)
+            await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, details, parent, notes, existants)
         except Exception as e:
             print(f"⚠️ écriture feuilles lot {num_lot}\n{traceback.format_exc()}")
             with graph_lock:
@@ -420,27 +602,39 @@ async def generer_sous_themes(force: bool = False) -> dict:
         with graph_lock:
             graph_job["done"] = min(debut + len(lot), len(a_faire))
 
-    # Passe de fusion : TOUJOURS exécutée (même sans nouvelle note), un seul appel Gemini sur la liste de Sous_themes.
+    # 1) Fusion des quasi-doublons parmi les détails : TOUJOURS exécutée, un seul appel Gemini sur la liste de Sous_themes.
     with graph_lock:
         graph_job["phase"] = "Fusion des quasi-doublons…"
-    # on synchronise d'abord Graphe/Sous_themes avec le classement (nécessaire quand aucun lot n'a tourné), puis on lit la liste officielle
-    await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)
+    await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, details, parent, notes, existants)  # synchronise d'abord
     lignes_officiel = await asyncio.to_thread(ws_st.get_all_records)
     compte = {}
     for r in lignes_officiel:
+        if _txt(r.get("Niveau")).lower() == "groupe":
+            continue
         try:
             compte[_txt(r.get("Nom"))] = int(float(_txt(r.get("Nb_notes")) or 0))
         except ValueError:
             compte[_txt(r.get("Nom"))] = 0
     table = await _fusionner_sous_themes(compte)
     if table:
-        classement = {nid: table.get(st, st) for nid, st in classement.items()}
-        await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, classement, notes, existants)  # anciens noms supprimés des deux feuilles
-    nb = len(table)
-    print(f"🧩 generer_sous_themes : {nb} fusion(s) appliquée(s)")
+        details = {nid: table.get(d, d) for nid, d in details.items()}
+        for ancien, final in table.items():  # le groupe de l'ancien détail passe au détail final s'il n'en a pas
+            g = parent.pop(ancien, None)
+            if g and final not in parent:
+                parent[final] = g
+    nb_fusions = len(table)
+    print(f"🧩 generer_sous_themes : {nb_fusions} fusion(s) appliquée(s)")
+
+    # 2) Regroupement des détails en groupes larges (complet la 1re fois / ?force=1, sinon seulement les nouveaux détails)
     with graph_lock:
-        graph_job.update(fusions=nb, phase=f"Terminé · {nb} fusion{'s' if nb > 1 else ''}")
-    return classement
+        graph_job.update(fusions=nb_fusions, phase="Regroupement en groupes…")
+    parent = await _regrouper_details(details, parent, notes)
+    await asyncio.to_thread(_ecrire_feuilles_graphe, ws, ws_st, details, parent, notes, existants)
+    nb_groupes = len(set(parent.values()))
+    with graph_lock:
+        graph_job.update(groupes=nb_groupes,
+                         phase=f"Terminé · {nb_fusions} fusion{'s' if nb_fusions > 1 else ''} · {nb_groupes} groupe{'s' if nb_groupes > 1 else ''}")
+    return {nid: parent.get(d) or d for nid, d in details.items()}
 
 def _run_graph_job(force: bool = False):
     try:
@@ -604,7 +798,7 @@ async def generer_liens() -> list:
     maj(phase="Lecture des notes…")
     notes = await asyncio.to_thread(get_all_notes)
     graphe = await asyncio.to_thread(get_graph_rows)
-    sous_themes = {int(re.sub(r"\.0+$", "", _txt(r.get("Note_ID"))) or 0): _txt(r.get("Sous_theme"))
+    sous_themes = {int(re.sub(r"\.0+$", "", _txt(r.get("Note_ID"))) or 0): _txt(r.get("Detail")) or _txt(r.get("Sous_theme"))
                    for r in graphe if re.fullmatch(r"\d+(\.0+)?", _txt(r.get("Note_ID")))}
     ws = await asyncio.to_thread(init_liens_sheet)
     if not sous_themes:
@@ -1152,7 +1346,7 @@ def api_generer_graphe():
     with graph_lock:
         if graph_job["running"]:
             return jsonify({"success": True, "already_running": True})
-        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], phase="Lecture des notes…", fusions=0)
+        graph_job.update(running=True, finished=False, error=None, done=0, total=0, warnings=[], phase="Lecture des notes…", fusions=0, groupes=0)
     force = request.args.get("force", "").lower() in ("1", "true", "oui")
     threading.Thread(target=_run_graph_job, args=(force,), daemon=True).start()
     return jsonify({"success": True, "started": True})
