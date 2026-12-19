@@ -1393,6 +1393,91 @@ def api_gemini_check():
     out["candidats"] = {m: _tester_modele(m) for m in GEMINI_CANDIDATS}
     return jsonify(out)
 
+# ── Carte mentale (étape 3) ───────────────────────────────────────────────────
+
+def _couper_titre(texte, maxi: int = 60) -> str:
+    """Coupe sur un espace (jamais en plein mot) et ajoute « … »."""
+    t = list(re.sub(r"\s+", " ", _txt(texte)))
+    if len(t) <= maxi:
+        return "".join(t)
+    coupe = "".join(t[:maxi])
+    i = coupe.rfind(" ")
+    if i > maxi * 0.4:
+        coupe = coupe[:i]
+    return re.sub(r"[\s,;:.\-–—'’(]+$", "", coupe) + "…"
+
+_RE_ARABE = re.compile("[\u0600-\u06FF]")
+
+def _id_note(v):
+    m = re.fullmatch(r"(\d+)(?:\.0+)?", _txt(v))
+    return int(m.group(1)) if m else None
+
+def construire_carte(notes: list, graphe: list, sous_themes: list, liens: list) -> dict:
+    """JSON prêt à afficher pour la carte. Note id = numéro de ligne dans la feuille Notes (comme Note_ID dans Graphe/Liens).
+    groupes : [{nom, theme_principal, nb_notes}] ; notes : [{id, groupe, detail, titre, donnee, explication, source, reference, theme}] ;
+    liens : [{a, b, type, raison, force}]."""
+    classe = {}
+    for r in graphe:
+        nid = _id_note(r.get("Note_ID"))
+        if nid is None:
+            continue
+        st, det = _txt(r.get("Sous_theme")), _txt(r.get("Detail"))
+        if st or det:
+            classe[nid] = (st or det, det)
+    theme_groupe = {_txt(r.get("Nom")): _txt(r.get("Theme_principal")) for r in sous_themes
+                    if _txt(r.get("Niveau")).lower() == "groupe" and _txt(r.get("Nom"))}
+    out_notes, nb, themes = [], {}, {}
+    for i, n in enumerate(notes):
+        nid = i + 2
+        groupe, detail = classe.get(nid, ("Non classé", ""))
+        donnee, expl = _txt(n.get("Donnée")), _txt(n.get("Explication"))
+        titre_brut = (expl or donnee) if _RE_ARABE.search(donnee) else donnee  # même règle que l'interface
+        theme = _txt(n.get("Thème")) or "Autre"
+        out_notes.append({"id": nid, "groupe": groupe, "detail": detail, "titre": _couper_titre(titre_brut or expl),
+                          "donnee": donnee, "explication": expl, "source": _txt(n.get("Source")),
+                          "reference": _txt(n.get("Référence")), "theme": theme})
+        nb[groupe] = nb.get(groupe, 0) + 1
+        themes.setdefault(groupe, {})
+        themes[groupe][theme] = themes[groupe].get(theme, 0) + 1
+    groupes = [{"nom": g, "theme_principal": theme_groupe.get(g) or _principal(themes[g]), "nb_notes": c}
+               for g, c in sorted(nb.items(), key=lambda x: (-x[1], x[0]))]
+    ids = {n["id"] for n in out_notes}
+    out_liens, vus = [], set()
+    for r in liens:
+        a, b = _id_note(r.get("Note_A")), _id_note(r.get("Note_B"))
+        if a is None or b is None or a == b or a not in ids or b not in ids:
+            continue
+        cle = (min(a, b), max(a, b))
+        if cle in vus:
+            continue
+        vus.add(cle)
+        try:
+            force = max(1, min(5, int(float(_txt(r.get("Force")) or 3))))
+        except ValueError:
+            force = 3
+        typ = "opposé" if _txt(r.get("Type")).lower().startswith("opp") else "similaire"
+        out_liens.append({"a": a, "b": b, "type": typ, "raison": _txt(r.get("Raison")), "force": force})
+    return {"groupes": groupes, "notes": out_notes, "liens": out_liens}
+
+def charger_carte() -> dict:
+    """Lit Notes, Graphe, Sous_themes et Liens (un seul accès au classeur, sans créer de feuille) et construit la carte."""
+    ss = _get_spreadsheet()
+    def lire(titre):
+        try:
+            return ss.worksheet(titre).get_all_records()
+        except gspread.exceptions.WorksheetNotFound:
+            return []
+    return construire_carte(ss.sheet1.get_all_records(), lire(GRAPH_SHEET_NAME),
+                            lire(SOUS_THEMES_SHEET_NAME), lire(LIENS_SHEET_NAME))
+
+@flask_app.route("/api/carte")
+def api_carte():
+    try:
+        return jsonify({"success": True, **charger_carte()})
+    except Exception as e:
+        print(f"❌ /api/carte\n{traceback.format_exc()}")
+        return jsonify({"success": False, "error": f"{type(e).__name__}: {e}"}), 500
+
 def run_flask():
     port = int(os.environ.get("PORT", 8080))
     flask_app.run(host="0.0.0.0", port=port, debug=False)
