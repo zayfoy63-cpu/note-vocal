@@ -103,22 +103,22 @@ td.bold{font-weight:600}
 .empty{text-align:center;padding:50px 20px;color:rgba(255,255,255,0.28);font-size:13px;line-height:1.6}
 .empty-icon{font-size:36px;margin-bottom:12px}
 .error-btn{margin-top:14px;display:inline-block;background:rgba(139,111,255,0.15);border:.5px solid rgba(139,111,255,0.35);border-radius:20px;padding:8px 18px;color:var(--accent2);font-size:13px;cursor:pointer}
-.graph-screen{display:none;position:fixed;left:0;right:0;top:0;bottom:var(--nav-h,64px);z-index:10;overflow:hidden;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.graph-screen{background:#0a0b14;display:none;position:fixed;left:0;right:0;top:0;bottom:var(--nav-h,64px);z-index:10;overflow:hidden;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .graph-screen.on{display:block}
 #carte-cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 .carte-top{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;padding:calc(10px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) 10px calc(12px + env(safe-area-inset-left,0px));pointer-events:none;z-index:2}
 .carte-search{flex:1;min-width:0;position:relative;pointer-events:auto}
 .carte-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:15px;height:15px;stroke:rgba(255,255,255,0.35);fill:none;stroke-width:2;pointer-events:none}
-#carte-q{width:100%;height:40px;background:rgba(22,18,48,0.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:.5px solid rgba(255,255,255,0.12);border-radius:12px;padding:0 64px 0 36px;color:#fff;font-size:16px;outline:none;-webkit-appearance:none;touch-action:manipulation;-webkit-user-select:text;user-select:text}
+#carte-q{width:100%;height:40px;font-family:inherit;background:rgba(12,13,24,0.8);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:.5px solid rgba(190,200,235,0.14);border-radius:12px;padding:0 64px 0 36px;color:#d6dae8;font-size:16px;outline:none;-webkit-appearance:none;touch-action:manipulation;-webkit-user-select:text;user-select:text}
 #carte-q:focus{border-color:rgba(139,111,255,0.55)}
 #carte-q::placeholder{color:rgba(255,255,255,0.28)}
 #carte-count{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--accent2);pointer-events:none}
-.carte-btn{pointer-events:auto;width:40px;height:40px;flex-shrink:0;border-radius:12px;background:rgba(22,18,48,0.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:.5px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center;cursor:pointer;color:rgba(255,255,255,0.7);touch-action:manipulation}
+.carte-btn{pointer-events:auto;width:40px;height:40px;flex-shrink:0;border-radius:12px;background:rgba(12,13,24,0.8);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:.5px solid rgba(190,200,235,0.14);display:flex;align-items:center;justify-content:center;cursor:pointer;color:rgba(255,255,255,0.7);touch-action:manipulation}
 .carte-btn svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.8}
-.carte-btn.on{color:#fff;border-color:rgba(139,111,255,0.6);background:rgba(107,78,255,0.35)}
-.carte-tools{display:none;position:absolute;right:calc(12px + env(safe-area-inset-right,0px));top:calc(58px + env(safe-area-inset-top,0px));width:min(320px,calc(100% - 24px));max-height:calc(100% - 76px - env(safe-area-inset-top,0px));overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;background:rgba(24,18,48,0.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:.5px solid rgba(255,255,255,0.12);border-radius:16px;padding:14px;z-index:3;box-shadow:0 12px 40px rgba(0,0,0,0.5)}
+.carte-btn.on{color:#e4e7f2;border-color:rgba(150,165,225,0.5);background:rgba(110,125,200,0.22)}
+.carte-tools{display:none;position:absolute;right:calc(12px + env(safe-area-inset-right,0px));top:calc(58px + env(safe-area-inset-top,0px));width:min(320px,calc(100% - 24px));max-height:calc(100% - 76px - env(safe-area-inset-top,0px));overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;background:rgba(12,13,24,0.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:.5px solid rgba(255,255,255,0.12);border-radius:16px;padding:14px;z-index:3;box-shadow:0 12px 40px rgba(0,0,0,0.5)}
 .carte-tools.on{display:block}
-.carte-tools-h{font-size:14px;font-weight:700;margin-bottom:10px}
+.carte-tools-h{font-size:14px;font-weight:600;color:#d6dae8;margin-bottom:10px}
 .carte-tools .btn-graph{max-width:none;padding:11px;font-size:14px}
 .carte-tools .gprog,.carte-tools .gwarn{max-width:none;margin-left:0;margin-right:0}
 .carte-tools .gprog{margin-top:12px}
@@ -130,12 +130,12 @@ td.bold{font-weight:600}
 .tall a{font-weight:400;font-size:12px;color:var(--accent2);margin-left:14px;padding:6px 0;cursor:pointer}
 .tgroups{max-height:170px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;margin:0 -4px;padding:0 4px}
 .trow{display:flex;align-items:center;gap:9px;min-height:36px;font-size:14px;color:rgba(255,255,255,0.85);cursor:pointer}
-.trow input{width:18px;height:18px;accent-color:#8B6FFF;flex-shrink:0;margin:0}
+.trow input{width:18px;height:18px;accent-color:#8f9fd8;flex-shrink:0;margin:0}
 .trow .sw{width:10px;height:10px;border-radius:50%;flex-shrink:0}
 .trow .sw-l{width:14px;height:3px;border-radius:2px}
 .trow .tn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .trow .tc{font-size:12px;color:rgba(255,255,255,0.4)}
-#carte-force{width:100%;height:32px;accent-color:#8B6FFF;touch-action:none;margin:0}
+#carte-force{width:100%;height:32px;accent-color:#8f9fd8;touch-action:none;margin:0}
 .carte-tools :focus-visible,.carte-btn:focus-visible,#carte-q:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
 .carte-fit{position:absolute;right:calc(12px + env(safe-area-inset-right,0px));bottom:10px;z-index:2}
 .carte-msg{position:absolute;left:0;right:0;top:40%;text-align:center;color:rgba(255,255,255,0.4);font-size:14px;padding:0 30px;pointer-events:none;z-index:1}
@@ -339,8 +339,8 @@ td.bold{font-weight:600}
     <div id="carte-groupes" class="tgroups"></div>
     <div class="carte-tools-sep"></div>
     <div class="tsec"><span>Liens</span><span id="carte-nliens" class="tsub"></span></div>
-    <label class="trow"><input type="checkbox" id="ck-sim" checked onchange="carteSetType('similaire',this.checked)"><i class="sw sw-l" style="background:#6EE7B7"></i><span class="tn">Similaires</span></label>
-    <label class="trow"><input type="checkbox" id="ck-opp" checked onchange="carteSetType('opposé',this.checked)"><i class="sw sw-l" style="background:#FB923C"></i><span class="tn">Opposés</span></label>
+    <label class="trow"><input type="checkbox" id="ck-sim" checked onchange="carteSetType('similaire',this.checked)"><i class="sw sw-l" style="background:#8fd1b0"></i><span class="tn">Similaires</span></label>
+    <label class="trow"><input type="checkbox" id="ck-opp" checked onchange="carteSetType('opposé',this.checked)"><i class="sw sw-l" style="background:#e5a470"></i><span class="tn">Opposés</span></label>
     <div class="tsec" style="margin-top:10px"><label for="carte-force">Force minimale</label><span id="carte-force-v" class="tsub"></span></div>
     <input type="range" id="carte-force" min="1" max="5" step="1" value="3" oninput="carteSetForce(this.value)">
     <div class="carte-tools-sep"></div>
@@ -436,22 +436,24 @@ const CARTE={data:null,at:0,cv:null,ctx:null,groups:[],notes:[],byId:new Map(),l
   minF:3,types:{'similaire':true,'opposé':true},hidden:new Set(),
   v:{x:0,y:0,k:1},sel:null,hover:null,selLink:null,focus:null,focusNode:null,q:'',match:null,matchG:null,sim:null,quad:null,quadDirty:true,
   active:false,raf:0,W:0,H:0,dpr:1,ptr:new Map(),gest:{moved:false,wasPinch:false,node:null},anim:null,dragNode:null,
-  interacting:false,loading:false,inited:false,qt:0,dirty:true,wcache:new Map(),tapC:null,touch:false,
+  interacting:false,ft:0,snap:null,lt:0,stars:null,loading:false,inited:false,qt:0,dirty:true,wcache:new Map(),tapC:null,touch:false,
   reduced:!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)};
-const LABEL_K=1.15,K_MIN=.04,K_MAX=60,DIM=.1,TAU=6.2832;
+const LABEL_K=1.15,K_MIN=.04,K_MAX=60,DIM=.12,TAU=6.2832,FADE_MS=260;
 const FONT='-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif';
-const COL_SIM='110,231,183',COL_OPP='251,146,60';
+const COL_SIM='143,209,176',COL_OPP='229,164,112',COL_LINK='140,158,200',INK='214,218,232',BG0='#0a0b14';
 function normTxt(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0622\u0623\u0625]/g,'\u0627').toLowerCase()}
 function carteMsg(t,err){const m=document.getElementById('carte-msg');m.innerHTML=t||'';m.classList.toggle('err',!!err);m.style.display=t?'block':'none'}
 function hsl2rgb(h,s,l){const a=s*Math.min(l,1-l),f=n=>{const k=(n+h/30)%12;return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1))))};return f(0)+','+f(8)+','+f(4)}
 /* une couleur par groupe, stable d'une visite à l'autre ; teintes vertes/orangées réservées aux liens */
+/* palette sobre et désaturée : bleu glacier, violet doux, turquoise, ambre pâle, rose poudré, gris perle (variantes plus claires/sombres au-delà de 6 groupes) */
+const PAL=[[158,190,230],[184,168,226],[122,202,196],[226,194,138],[226,166,190],[200,204,214]];
 function carteColors(names){
   let m={};try{m=JSON.parse(localStorage.getItem('carte-couleurs')||'{}')}catch(e){}
   const used=new Set(Object.values(m));let dirty=false;
-  for(const n of names){if(m[n]==null){let i=0;while(used.has(i))i++;m[n]=i;used.add(i);dirty=true}}
+  for(const n of names){if(m[n]==null||m[n]<0||m[n]>=60){let i=0;while(used.has(i))i++;m[n]=i;used.add(i);dirty=true}}
   if(dirty){try{localStorage.setItem('carte-couleurs',JSON.stringify(m))}catch(e){}}
-  const out={};
-  for(const n of names){let h=(m[n]*137.508+262)%360,g=0;while(((h>105&&h<175)||(h>10&&h<48))&&g++<12)h=(h+31)%360;out[n]=hsl2rgb(h,.72,.7)}
+  const out={},V=[1,.8,1.14,.66];
+  for(const n of names){const i=m[n],c=PAL[i%6],f=V[Math.floor(i/6)%4];out[n]=c.map(x=>Math.min(255,Math.round(x*f))).join(',')}
   return out;
 }
 function carteSaveSettings(){try{localStorage.setItem('carte-reglages',JSON.stringify({minF:CARTE.minF,types:CARTE.types,hidden:[...CARTE.hidden]}))}catch(e){}}
@@ -474,7 +476,7 @@ function carteBuild(data){
   const col=carteColors(data.groupes.map(g=>g.nom)),gmap=new Map();
   C.groups=data.groupes.map((g,i)=>{
     const o=old.get('g:'+g.nom),a=i*2.39996,rad=60*Math.sqrt(i+1);
-    const node={type:'g',nom:g.nom,nb:g.nb_notes,theme:g.theme_principal,rgb:col[g.nom],r:7+2.4*Math.sqrt(g.nb_notes),
+    const node={type:'g',nom:g.nom,nb:g.nb_notes,theme:g.theme_principal,rgb:col[g.nom],r:4.6+1.7*Math.sqrt(g.nb_notes),
       x:o?o.x:Math.cos(a)*rad,y:o?o.y:Math.sin(a)*rad,vx:0,vy:0,on:!C.hidden.has(g.nom),notes:[]};
     gmap.set(g.nom,node);return node;
   });
@@ -491,7 +493,7 @@ function carteBuild(data){
     const L={source:a,target:b,a,b,type:l.type,raison:l.raison,force:l.force,vis:false};
     C.links.push(L);a.adj.push({o:b,l:L});b.adj.push({o:a,l:L});a.deg++;b.deg++;
   }
-  C.notes.forEach(n=>{n.r=2.3+1.15*Math.sqrt(n.deg)});
+  C.notes.forEach(n=>{n.r=1.9+.9*Math.sqrt(n.deg)});
   C.spokes=C.notes.map(n=>({source:n.g,target:n,j:.8+Math.random()*.5}));
   if(!C.sim){
     C.sim=d3.forceSimulation().alphaDecay(.028).alphaMin(.02).velocityDecay(.4).stop()
@@ -541,102 +543,127 @@ function carteFocusCompute(){
   C.focus=f;
 }
 function carteSelect(n){const C=CARTE;C.sel=n;C.selLink=null;carteFocusCompute();carteDirty()}
-function carteLit(l){const C=CARTE;
-  if(C.selLink)return l===C.selLink;
-  if(C.focusNode){const fn=C.focusNode;return fn.type==='n'?(l.a===fn||l.b===fn):(C.focus.has(l.a)&&C.focus.has(l.b))}
-  if(C.match)return C.match.has(l.a)&&C.match.has(l.b);
+function carteState(){const C=CARTE;return{focus:C.focus,focusNode:C.focusNode,selLink:C.selLink,match:C.match,matchG:C.matchG}}
+function carteLit(l,st){const C=CARTE;st=st||C;
+  if(st.selLink)return l===st.selLink;
+  if(st.focusNode){const fn=st.focusNode;return fn.type==='n'?(l.a===fn||l.b===fn):(st.focus.has(l.a)&&st.focus.has(l.b))}
+  if(st.match)return st.match.has(l.a)&&st.match.has(l.b);
   return true;
 }
-
-/* — rendu — */
+/* fond : bleu nuit, voile de nébuleuse très discret, petites étoiles fixes en légère parallaxe qui dérivent à peine */
+function carteStars(){const C=CARTE;if(C.stars)return C.stars;let r=7;const R=()=>(r=(r*16807)%2147483647)/2147483647;C.stars=[];
+  for(let i=0;i<110;i++)C.stars.push({x:R(),y:R(),z:.15+R()*.85,s:.45+R()*.8,a:.07+R()*.2});return C.stars}
+function carteNebula(){   // fond + voile calculés une seule fois (par taille d'écran), puis simplement décalés
+  const C=CARTE,W=C.W+80,H=C.H+80,c=document.createElement('canvas');c.width=Math.round(W*C.dpr);c.height=Math.round(H*C.dpr);
+  const x=c.getContext('2d');x.scale(C.dpr,C.dpr);x.fillStyle=BG0;x.fillRect(0,0,W,H);const R=Math.max(W,H);
+  let g=x.createRadialGradient(W*.22,H*.28,0,W*.22,H*.28,R*.7);g.addColorStop(0,'rgba(120,96,210,.05)');g.addColorStop(1,'rgba(120,96,210,0)');x.fillStyle=g;x.fillRect(0,0,W,H);
+  g=x.createRadialGradient(W*.8,H*.74,0,W*.8,H*.74,R*.65);g.addColorStop(0,'rgba(70,120,210,.045)');g.addColorStop(1,'rgba(70,120,210,0)');x.fillStyle=g;x.fillRect(0,0,W,H);
+  C.neb=c;
+}
+function carteBg(ctx,W,H,t){
+  const C=CARTE,v=C.v;if(!C.neb)carteNebula();
+  const cl=z=>Math.max(-40,Math.min(40,z));
+  ctx.drawImage(C.neb,cl(v.x*.02)-40,cl(v.y*.02)-40,W+80,H+80);
+  const drift=C.reduced?0:t/1000*1.6;
+  for(const s of carteStars()){
+    let x=(s.x*W+v.x*.05*s.z+drift*s.z)%W,y=(s.y*H+v.y*.05*s.z+drift*.35*s.z)%H;if(x<0)x+=W;if(y<0)y+=H;
+    ctx.fillStyle=`rgba(200,210,240,${s.a})`;ctx.fillRect(x,y,s.s,s.s)}
+}
 function labelW(ctx,txt,font){const C=CARTE,key=font+'|'+txt;let w=C.wcache.get(key);if(w==null){ctx.font=font;w=ctx.measureText(txt).width;if(C.wcache.size>4000)C.wcache.clear();C.wcache.set(key,w)}return w}
+function setDir(ctx,txt){ctx.direction=/[\u0590-\u08FF]/.test(txt)?'rtl':'ltr'}   // noms arabes : sens droite-gauche respecté
 function carteDraw(){
   const C=CARTE,ctx=C.ctx;if(!ctx||!C.W)return;
-  const k=C.v.k,vx=C.v.x,vy=C.v.y,W=C.W,H=C.H,dpr=C.dpr,f=C.focus,m=C.match,dimmed=!!(f||m);
-  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const k=C.v.k,vx=C.v.x,vy=C.v.y,W=C.W,H=C.H,dpr=C.dpr,ft=C.ft,dimmed=ft>.005;
+  const st=(C.focus||C.match)?carteState():(C.snap||carteState()),f=st.focus,m=st.match,ua=1-(1-DIM)*ft;
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.direction='ltr';carteBg(ctx,W,H,performance.now());
   const mg=40/k,wl=-vx/k-mg,wr=(W-vx)/k+mg,wt=-vy/k-mg,wb=(H-vy)/k+mg,inV=(x,y)=>x>wl&&x<wr&&y>wt&&y<wb;
-  const lit=n=>(!f||f.has(n))&&(!m||(n.type==='n'?m.has(n):C.matchG.has(n)));
+  const lit=n=>(!f||f.has(n))&&(!m||(n.type==='n'?m.has(n):st.matchG.has(n)));
   ctx.save();ctx.translate(vx,vy);ctx.scale(k,k);ctx.lineCap='round';
-  // halo lumineux des groupes
+  // halo doux des groupes (des étoiles, sans lueur forte)
   for(const g of C.groups){if(!g.on||!inV(g.x,g.y))continue;
-    const R=g.r*3.4,a=dimmed&&!lit(g)?.03:.2,gr=ctx.createRadialGradient(g.x,g.y,g.r*.5,g.x,g.y,R);
+    const R=g.r*4.2,a=.15*(dimmed&&!lit(g)?ua:1),gr=ctx.createRadialGradient(g.x,g.y,g.r*.4,g.x,g.y,R);
     gr.addColorStop(0,`rgba(${g.rgb},${a})`);gr.addColorStop(1,`rgba(${g.rgb},0)`);ctx.fillStyle=gr;ctx.beginPath();ctx.arc(g.x,g.y,R,0,TAU);ctx.fill()}
-  // fins traits groupe → notes
-  ctx.lineWidth=.8/k;
-  const spokes=(want,alpha)=>{for(const g of C.groups){if(!g.on)continue;ctx.strokeStyle=`rgba(${g.rgb},${alpha})`;ctx.beginPath();let any=false;
-    for(const n of g.notes){if(lit(g)&&lit(n)!==want)continue;if(!lit(g)&&want)continue;if(!inV(n.x,n.y)&&!inV(g.x,g.y))continue;ctx.moveTo(g.x,g.y);ctx.lineTo(n.x,n.y);any=true}
-    if(any)ctx.stroke()}};
-  if(!dimmed)spokes(true,.2);else{spokes(false,DIM*.3);spokes(true,.55)}
-  // liens entre notes : vert = similaire, orange = opposé ; épaisseur = force ; tous peu opaques tant que rien n'est sélectionné
-  const line=(l)=>{ctx.moveTo(l.a.x,l.a.y);ctx.lineTo(l.b.x,l.b.y)};
-  const seen=l=>inV(l.a.x,l.a.y)||inV(l.b.x,l.b.y);
-  if(!dimmed){
-    for(const col of [COL_SIM,COL_OPP])for(let fo=1;fo<=5;fo++){
-      ctx.strokeStyle=`rgba(${col},${.1+.045*fo})`;ctx.lineWidth=(.7+.22*fo)/k;ctx.beginPath();let any=false;
-      for(const l of C.visLinks){if(l.force!==fo||(col===COL_OPP)!==(l.type==='opposé')||!seen(l))continue;line(l);any=true}
-      if(any)ctx.stroke()}
-  }else{
-    ctx.strokeStyle=`rgba(190,180,255,${DIM*.35})`;ctx.lineWidth=.7/k;ctx.beginPath();
-    for(const l of C.visLinks)if(!carteLit(l)&&seen(l))line(l);ctx.stroke();
-    for(const l of C.visLinks){if(!carteLit(l)||!seen(l))continue;
-      ctx.strokeStyle=`rgba(${l.type==='opposé'?COL_OPP:COL_SIM},${l===C.selLink?1:.9})`;ctx.lineWidth=(1+.45*l.force)/k*(l===C.selLink?1.5:1);ctx.beginPath();line(l);ctx.stroke()}
+  // traits groupe → notes : gris-bleu discret, couleur du groupe quand le groupe est mis en avant
+  ctx.lineWidth=.7/k;
+  for(const g of C.groups){if(!g.on)continue;
+    const gl=lit(g),A=[],B=[];
+    for(const n of g.notes){if(!inV(n.x,n.y)&&!inV(g.x,g.y))continue;(gl&&lit(n)?A:B).push(n)}
+    for(const [arr,on] of [[B,false],[A,true]]){if(!arr.length)continue;
+      ctx.strokeStyle=on?`rgba(${g.rgb},${.08+.42*ft})`:`rgba(${COL_LINK},${.07*(dimmed?ua:1)})`;ctx.beginPath();
+      for(const n of arr){ctx.moveTo(g.x,g.y);ctx.lineTo(n.x,n.y)}ctx.stroke()}}
+  // liens entre notes : traits très fins gris-bleu ; vert doux = similaire, orange doux = opposé (révélés sur la sélection)
+  const line=l=>{ctx.moveTo(l.a.x,l.a.y);ctx.lineTo(l.b.x,l.b.y)},seen=l=>inV(l.a.x,l.a.y)||inV(l.b.x,l.b.y);
+  const base=(L,al)=>{for(const op of [false,true])for(let fo=1;fo<=5;fo++){
+      ctx.strokeStyle=op?`rgba(${COL_OPP},${(.07+.03*fo)*.85*al})`:`rgba(${COL_LINK},${(.07+.03*fo)*al})`;ctx.lineWidth=(.45+.13*fo)/k;ctx.beginPath();let any=false;
+      for(const l of L){if(l.force!==fo||(l.type==='opposé')!==op)continue;line(l);any=true}if(any)ctx.stroke()}};
+  const vis=C.visLinks.filter(seen);
+  if(!dimmed)base(vis,1);
+  else{
+    const un=[],li=[];for(const l of vis)(carteLit(l,st)?li:un).push(l);
+    base(un,ua);base(li,1);
+    for(const l of li){ctx.strokeStyle=`rgba(${l.type==='opposé'?COL_OPP:COL_SIM},${(l===st.selLink?.95:.75)*ft})`;ctx.lineWidth=(.9+.3*l.force)/k*(l===st.selLink?1.4:1);ctx.beginPath();line(l);ctx.stroke()}
   }
-  // notes
+  // notes : petits points nets, discrets
   for(const g of C.groups){if(!g.on)continue;ctx.fillStyle=`rgb(${g.rgb})`;
     for(const n of g.notes){if(!inV(n.x,n.y))continue;
-      ctx.globalAlpha=dimmed?(lit(n)?1:DIM):.92;ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,TAU);ctx.fill()}}
+      ctx.globalAlpha=.88*(dimmed&&!lit(n)?ua:1);ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,TAU);ctx.fill()}}
   ctx.globalAlpha=1;
-  if(m){ctx.strokeStyle='#fff';ctx.lineWidth=1.5/k;for(const n of m){if(!n.g.on||!inV(n.x,n.y))continue;ctx.beginPath();ctx.arc(n.x,n.y,n.r+2.6/k,0,TAU);ctx.stroke()}}
-  // nœuds de groupe
+  if(m){ctx.strokeStyle=`rgba(${INK},.85)`;ctx.lineWidth=1/k;for(const n of m){if(!n.g.on||!inV(n.x,n.y))continue;ctx.beginPath();ctx.arc(n.x,n.y,n.r+2.6/k,0,TAU);ctx.stroke()}}
+  // nœuds de groupe : point net, un peu plus lumineux
   for(const g of C.groups){if(!g.on||!inV(g.x,g.y))continue;
-    ctx.globalAlpha=dimmed&&!lit(g)?.4:1;
+    ctx.globalAlpha=dimmed&&!lit(g)?Math.max(ua,.4):1;
     ctx.fillStyle=`rgb(${g.rgb})`;ctx.beginPath();ctx.arc(g.x,g.y,g.r,0,TAU);ctx.fill();
-    ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.3/k;ctx.stroke();
-    ctx.fillStyle='rgba(22,18,48,.28)';ctx.beginPath();ctx.arc(g.x+g.r*.18,g.y+g.r*.22,g.r*.62,0,TAU);ctx.fill()}
+    ctx.fillStyle='rgba(255,255,255,.35)';ctx.beginPath();ctx.arc(g.x,g.y,g.r*.38,0,TAU);ctx.fill()}
   ctx.globalAlpha=1;
   const sn=C.sel||C.hover;
-  if(sn&&sn.on!==false&&!(sn.type==='n'&&!sn.g.on)){ctx.strokeStyle=C.sel?'#fff':'rgba(255,255,255,.6)';ctx.lineWidth=(C.sel?2:1.4)/k;ctx.beginPath();ctx.arc(sn.x,sn.y,sn.r+3.5/k,0,TAU);ctx.stroke()}
+  if(sn&&!(sn.type==='n'&&!sn.g.on)&&sn.on!==false){ctx.strokeStyle=`rgba(${INK},${C.sel?.85:.5})`;ctx.lineWidth=1.1/k;ctx.beginPath();ctx.arc(sn.x,sn.y,sn.r+3.2/k,0,TAU);ctx.stroke()}
   ctx.restore();
   // libellés (en pixels écran, sans chevauchement)
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.textBaseline='middle';
-  const rects=[],hit=(a)=>{for(const r of rects)if(a[0]<r[2]&&a[2]>r[0]&&a[1]<r[3]&&a[3]>r[1])return true;return false};
-  const FG='600 13px '+FONT,FN='400 11px '+FONT;
-  ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=3.5;ctx.strokeStyle='rgba(22,18,48,.92)';
+  const rects=[],hit=a=>{for(const r of rects)if(a[0]<r[2]&&a[2]>r[0]&&a[1]<r[3]&&a[3]>r[1])return true;return false};
+  const FG='500 12.5px '+FONT,FN='400 11px '+FONT;
+  ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=3.5;ctx.strokeStyle='rgba(10,11,20,.9)';
   const gl=C.groups.filter(g=>g.on&&inV(g.x,g.y)).sort((a,b)=>(b===C.sel)-(a===C.sel)||b.nb-a.nb);
   for(const g of gl){
-    const sx=g.x*k+vx,sy=g.y*k+vy+g.r*k+9,txt=coupe(g.nom,24),w=labelW(ctx,txt,FG),r=[sx-w/2-3,sy-8,sx+w/2+3,sy+8];
-    if(g!==C.sel&&hit(r))continue;   // pas de nom par-dessus un autre : le plus gros groupe gagne
-    rects.push(r);
-    ctx.globalAlpha=dimmed&&!lit(g)?.4:1;ctx.font=FG;ctx.strokeText(txt,sx,sy);ctx.fillStyle='#fff';ctx.fillText(txt,sx,sy)}
+    const sx=g.x*k+vx,sy=g.y*k+vy+g.r*k+10,txt=coupe(g.nom,24),w=labelW(ctx,txt,FG),r=[sx-w/2-3,sy-8,sx+w/2+3,sy+8];
+    if(g!==C.sel&&hit(r))continue;
+    rects.push(r);setDir(ctx,txt);
+    ctx.globalAlpha=dimmed&&!lit(g)?Math.max(ua,.4):1;ctx.font=FG;ctx.strokeText(txt,sx,sy);ctx.fillStyle=`rgb(${INK})`;ctx.fillText(txt,sx,sy)}
   ctx.textAlign='left';ctx.font=FN;
   const showAll=k>=LABEL_K,fade=Math.max(0,Math.min(1,(k-LABEL_K)/.35)),cand=[];
   for(const g of C.groups){if(!g.on)continue;for(const n of g.notes){
     if(!inV(n.x,n.y))continue;
     let pr=99;
-    if(n===C.sel)pr=0;else if(f&&f.has(n)&&n.type==='n')pr=1;else if(m&&m.has(n))pr=2;else if(showAll&&!dimmed)pr=3;
+    if(n===C.sel)pr=0;else if(f&&f.has(n)&&n.type==='n'&&C.focus)pr=1;else if(m&&m.has(n)&&C.match)pr=2;else if(showAll&&!(C.focus||C.match))pr=3;
     if(pr<99)cand.push({n,pr})}}
   cand.sort((a,b)=>a.pr-b.pr||b.n.deg-a.n.deg);
   for(let i=0;i<cand.length&&i<170;i++){
-    const {n,pr}=cand[i],sx=n.x*k+vx+n.r*k+5,sy=n.y*k+vy,txt=coupe(n.d.titre,pr<=1?46:30),w=labelW(ctx,txt,FN),r=[sx-2,sy-8,sx+w+2,sy+8];
+    const {n,pr}=cand[i],sx=n.x*k+vx+n.r*k+5,sy=n.y*k+vy,txt=coupe(n.d.titre,pr<=1?46:30),w=labelW(ctx,txt,FN);
+    const ar=/[\u0590-\u08FF]/.test(txt),r=[sx-2,sy-8,sx+w+2,sy+8];
     if(pr>0&&hit(r))continue;
-    rects.push(r);ctx.globalAlpha=pr===3?fade:1;ctx.font=FN;ctx.strokeText(txt,sx,sy);ctx.fillStyle=pr===1?'#fff':'rgba(238,234,255,.86)';ctx.fillText(txt,sx,sy)}
-  ctx.globalAlpha=1;
+    rects.push(r);setDir(ctx,txt);ctx.globalAlpha=pr===3?fade:Math.min(1,ft*1.6+.0);ctx.font=FN;ctx.strokeText(txt,sx,sy);ctx.fillStyle=pr<=1?'rgb(226,229,240)':`rgba(${INK},.8)`;ctx.fillText(txt,sx,sy)}
+  ctx.globalAlpha=1;ctx.direction='ltr';
 }
 
 /* — boucle : rAF seulement quand quelque chose bouge (simulation, geste, animation de caméra) — */
 function carteDirty(){CARTE.dirty=true;carteWake()}
 function carteWake(){const C=CARTE;if(!C.active||C.raf||document.hidden)return;C.raf=requestAnimationFrame(carteTick)}
 function carteTick(ts){
-  const C=CARTE;C.raf=0;if(!C.active||document.hidden)return;
+  const C=CARTE;C.raf=0;if(!C.active||document.hidden){C.lt=0;return}
+  const dt=Math.min(50,C.lt?ts-C.lt:16);C.lt=ts;
   let moving=false;
   if(C.anim){
     const a=C.anim,p=Math.min(1,(ts-a.t0)/a.dur),e=1-Math.pow(1-p,3);
     C.v.x=a.f.x+(a.t.x-a.f.x)*e;C.v.y=a.f.y+(a.t.y-a.f.y)*e;C.v.k=a.f.k+(a.t.k-a.f.k)*e;
     if(p>=1)C.anim=null;moving=true;
   }
+  const target=(C.focus||C.match)?1:0;if(target)C.snap=carteState();
+  if(C.ft!==target){   // transition douce de la mise en avant (≈ 260 ms)
+    C.ft=C.reduced?target:(target>C.ft?Math.min(target,C.ft+dt/FADE_MS):Math.max(target,C.ft-dt/FADE_MS));moving=true;C.dirty=true;
+    if(C.ft===0)C.snap=null}
   if(C.sim&&(C.dragNode||C.sim.alpha()>C.sim.alphaMin())){C.sim.tick();C.quadDirty=true;moving=true}   // simulation en pause dès qu'elle est stable
   if(C.dirty||moving){carteDraw();C.dirty=false}
-  if(moving||C.interacting)C.raf=requestAnimationFrame(carteTick);
+  if(moving||C.interacting)C.raf=requestAnimationFrame(carteTick);else C.lt=0;
 }
 function carteAnimTo(x,y,k){const C=CARTE;
   if(C.reduced){C.v.x=x;C.v.y=y;C.v.k=k;carteDirty();return}
@@ -791,6 +818,7 @@ function carteInit(){
   const scr=document.getElementById('graph-screen');
   scr.addEventListener('touchmove',e=>{if(!e.target.closest('.carte-tools'))e.preventDefault()},{passive:false}); // aucun scroll de page pendant le drag
   ['gesturestart','gesturechange'].forEach(ev=>scr.addEventListener(ev,e=>e.preventDefault()));                      // pas de zoom de page Safari
+  if(!C.reduced)setInterval(()=>{if(C.active&&!document.hidden&&!C.raf&&C.W)carteDraw()},125);
   document.addEventListener('visibilitychange',()=>{if(document.hidden){if(C.raf){cancelAnimationFrame(C.raf);C.raf=0}}else carteDirty()});
   window.addEventListener('resize',()=>{if(C.active)carteLayout()});
   window.addEventListener('orientationchange',()=>setTimeout(()=>{if(C.active)carteLayout()},250));
@@ -800,7 +828,7 @@ function carteLayout(){
   document.documentElement.style.setProperty('--nav-h',nav.offsetHeight+'px');   // l'écran s'arrête au-dessus de la nav (safe-area incluse)
   const r=document.getElementById('graph-screen').getBoundingClientRect();if(!r.width)return;
   C.dpr=Math.min(window.devicePixelRatio||1,2);C.W=r.width;C.H=r.height;
-  C.cv.width=Math.round(C.W*C.dpr);C.cv.height=Math.round(C.H*C.dpr);carteDirty();
+  C.neb=null;C.cv.width=Math.round(C.W*C.dpr);C.cv.height=Math.round(C.H*C.dpr);carteDirty();
 }
 function carteActivate(){const C=CARTE;carteInit();C.active=true;carteLayout();carteDirty()}
 function carteDeactivate(){const C=CARTE;C.active=false;if(C.raf){cancelAnimationFrame(C.raf);C.raf=0}document.getElementById('carte-tools').classList.remove('on');document.getElementById('carte-gear').classList.remove('on')}
