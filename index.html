@@ -123,8 +123,20 @@ td.bold{font-weight:600}
 .carte-tools .gprog,.carte-tools .gwarn{max-width:none;margin-left:0;margin-right:0}
 .carte-tools .gprog{margin-top:12px}
 .carte-tools-sep{height:.5px;background:rgba(255,255,255,0.08);margin:12px 0}
-.carte-legend{position:absolute;left:calc(12px + env(safe-area-inset-left,0px));bottom:10px;display:flex;gap:12px;font-size:11px;color:rgba(255,255,255,0.5);pointer-events:none;z-index:1}
-.carte-legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.carte-legend{position:absolute;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(10px + 12px);font-size:12px;color:rgba(255,255,255,0.45);pointer-events:none;z-index:1}
+.tsec{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;color:rgba(255,255,255,0.85);margin-bottom:6px}
+.tsec label{font-weight:600}
+.tsub{font-weight:400;font-size:12px;color:rgba(255,255,255,0.45)}
+.tall a{font-weight:400;font-size:12px;color:var(--accent2);margin-left:14px;padding:6px 0;cursor:pointer}
+.tgroups{max-height:170px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;margin:0 -4px;padding:0 4px}
+.trow{display:flex;align-items:center;gap:9px;min-height:36px;font-size:14px;color:rgba(255,255,255,0.85);cursor:pointer}
+.trow input{width:18px;height:18px;accent-color:#8B6FFF;flex-shrink:0;margin:0}
+.trow .sw{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.trow .sw-l{width:14px;height:3px;border-radius:2px}
+.trow .tn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow .tc{font-size:12px;color:rgba(255,255,255,0.4)}
+#carte-force{width:100%;height:32px;accent-color:#8B6FFF;touch-action:none;margin:0}
+.carte-tools :focus-visible,.carte-btn:focus-visible,#carte-q:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
 .carte-fit{position:absolute;right:calc(12px + env(safe-area-inset-right,0px));bottom:10px;z-index:2}
 .carte-msg{position:absolute;left:0;right:0;top:40%;text-align:center;color:rgba(255,255,255,0.4);font-size:14px;padding:0 30px;pointer-events:none;z-index:1}
 .carte-msg.err{pointer-events:auto}
@@ -323,15 +335,24 @@ td.bold{font-weight:600}
   </div>
   <div class="carte-tools" id="carte-tools">
     <div class="carte-tools-h">Outils</div>
+    <div class="tsec"><span>Groupes</span><span class="tall"><a onclick="carteToutGroupes(true)">Tous</a><a onclick="carteToutGroupes(false)">Aucun</a></span></div>
+    <div id="carte-groupes" class="tgroups"></div>
+    <div class="carte-tools-sep"></div>
+    <div class="tsec"><span>Liens</span><span id="carte-nliens" class="tsub"></span></div>
+    <label class="trow"><input type="checkbox" id="ck-sim" checked onchange="carteSetType('similaire',this.checked)"><i class="sw sw-l" style="background:#6EE7B7"></i><span class="tn">Similaires</span></label>
+    <label class="trow"><input type="checkbox" id="ck-opp" checked onchange="carteSetType('opposé',this.checked)"><i class="sw sw-l" style="background:#FB923C"></i><span class="tn">Opposés</span></label>
+    <div class="tsec" style="margin-top:10px"><label for="carte-force">Force minimale</label><span id="carte-force-v" class="tsub"></span></div>
+    <input type="range" id="carte-force" min="1" max="5" step="1" value="3" oninput="carteSetForce(this.value)">
+    <div class="carte-tools-sep"></div>
+    <div class="tsec"><span>Génération</span></div>
     <button class="btn-graph" id="btn-graph" onclick="genererGraphe()">Générer les sous-thèmes</button>
     <div class="gprog" id="gprog"><div class="gprog-bar"><div class="gprog-fill" id="gprog-fill"></div></div><div class="gprog-txt" id="gprog-txt"></div></div>
     <div class="gwarn" id="gwarn"></div>
-    <div class="carte-tools-sep"></div>
-    <button class="btn-graph btn-graph2" id="btn-liens" onclick="genererLiens()">Relier les notes</button>
+    <button class="btn-graph btn-graph2" id="btn-liens" onclick="genererLiens()" style="margin-top:10px">Relier les notes</button>
     <div class="gprog" id="lprog"><div class="gprog-bar"><div class="gprog-fill" id="lprog-fill"></div></div><div class="gprog-txt" id="lprog-txt"></div></div>
     <div class="gwarn" id="lwarn"></div>
   </div>
-  <div class="carte-legend"><span><i style="background:#6EE7B7"></i>similaire</span><span><i style="background:#FB923C"></i>opposé</span></div>
+  <div class="carte-legend" id="carte-stats"></div>
   <div class="carte-btn carte-fit" role="button" aria-label="Recentrer la carte" onclick="carteFit(true)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></div>
 </div>
 
@@ -405,255 +426,269 @@ async function genererGraphe(){
   }catch(e){txt.textContent='Erreur : '+e.message}
   btn.disabled=false;
 }
-/* ───────── Carte mentale (onglet Graphe) ───────── */
-const CARTE={data:null,at:0,cv:null,ctx:null,gnodes:[],nnodes:[],byId:new Map(),links:[],vlinks:[],glinks:[],agg:[],
-  v:{x:0,y:0,k:1},sel:null,selLink:null,focus:null,q:'',match:null,matchG:null,alpha:0,active:false,raf:0,last:0,
-  W:0,H:0,dpr:1,ptr:new Map(),gest:{moved:false,wasPinch:false},anim:null,interacting:false,loading:false,inited:false,qt:0,
+/* ───────── Carte mentale (onglet Graphe) : graphe de forces façon Obsidian ───────── */
+const D3_SRC=[
+  ['d3-dispatch@3.0.1/dist/d3-dispatch.min.js','sha384-oGUk7ZMuIJXyjegrWZrjUkxuWZHJoUPTeaUNKzjcEhND8HzfagI4EnXVspF2mP60'],
+  ['d3-timer@3.0.1/dist/d3-timer.min.js','sha384-brChTSJXF1bpEGi+e8fNotmiEQtehLbv5EWt3njlDFlYjl/SwmXs4xofe0gvWd7E'],
+  ['d3-quadtree@3.0.1/dist/d3-quadtree.min.js','sha384-JzQQZeN94rbeGRpksNSu8TCkRWLlzTHev53JZngDT0faxrmd9bApgXS5pZWShqJb'],
+  ['d3-force@3.0.0/dist/d3-force.min.js','sha384-RM+ykRJc5/xPC56TVMOAYbZeVThoKXqcRlmRHZZc3YDHDCvFJrsEH2dpLMqL50K8']];
+const CARTE={data:null,at:0,cv:null,ctx:null,groups:[],notes:[],byId:new Map(),links:[],spokes:[],visLinks:[],nodes:[],maxR:30,
+  minF:3,types:{'similaire':true,'opposé':true},hidden:new Set(),
+  v:{x:0,y:0,k:1},sel:null,hover:null,selLink:null,focus:null,focusNode:null,q:'',match:null,matchG:null,sim:null,quad:null,quadDirty:true,
+  active:false,raf:0,W:0,H:0,dpr:1,ptr:new Map(),gest:{moved:false,wasPinch:false,node:null},anim:null,dragNode:null,
+  interacting:false,loading:false,inited:false,qt:0,dirty:true,wcache:new Map(),tapC:null,touch:false,
   reduced:!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)};
-const LABEL_ZOOM=1.35,K_MIN=.25,K_MAX=4,CARTE_OPEN_MAX=150;
-const SIM=[139,111,255];
-function hex2rgb(h){const m=/^#?([0-9a-f]{6})$/i.exec(h||'');if(!m)return[156,163,175];const n=parseInt(m[1],16);return[n>>16,(n>>8)&255,n&255]}
+const LABEL_K=1.15,K_MIN=.04,K_MAX=60,DIM=.1,TAU=6.2832;
+const FONT='-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif';
+const COL_SIM='110,231,183',COL_OPP='251,146,60';
 function normTxt(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0622\u0623\u0625]/g,'\u0627').toLowerCase()}
 function carteMsg(t,err){const m=document.getElementById('carte-msg');m.innerHTML=t||'';m.classList.toggle('err',!!err);m.style.display=t?'block':'none'}
+function hsl2rgb(h,s,l){const a=s*Math.min(l,1-l),f=n=>{const k=(n+h/30)%12;return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1))))};return f(0)+','+f(8)+','+f(4)}
+/* une couleur par groupe, stable d'une visite à l'autre ; teintes vertes/orangées réservées aux liens */
+function carteColors(names){
+  let m={};try{m=JSON.parse(localStorage.getItem('carte-couleurs')||'{}')}catch(e){}
+  const used=new Set(Object.values(m));let dirty=false;
+  for(const n of names){if(m[n]==null){let i=0;while(used.has(i))i++;m[n]=i;used.add(i);dirty=true}}
+  if(dirty){try{localStorage.setItem('carte-couleurs',JSON.stringify(m))}catch(e){}}
+  const out={};
+  for(const n of names){let h=(m[n]*137.508+262)%360,g=0;while(((h>105&&h<175)||(h>10&&h<48))&&g++<12)h=(h+31)%360;out[n]=hsl2rgb(h,.72,.7)}
+  return out;
+}
+function carteSaveSettings(){try{localStorage.setItem('carte-reglages',JSON.stringify({minF:CARTE.minF,types:CARTE.types,hidden:[...CARTE.hidden]}))}catch(e){}}
+function carteLoadSettings(){try{const s=JSON.parse(localStorage.getItem('carte-reglages')||'null');if(s){CARTE.minF=s.minF||3;CARTE.types={...CARTE.types,...(s.types||{})};CARTE.hidden=new Set(s.hidden||[])}}catch(e){}}
+function loadD3(){
+  if(window.d3&&d3.forceSimulation&&d3.quadtree)return Promise.resolve();
+  if(window.__d3p)return window.__d3p;
+  window.__d3p=new Promise((ok,ko)=>{
+    let n=0;
+    D3_SRC.forEach(([p,h])=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/'+p;s.integrity=h;s.crossOrigin='anonymous';s.async=false;
+      s.onload=()=>{if(++n===D3_SRC.length)ok()};s.onerror=()=>{window.__d3p=null;ko(new Error('d3-force indisponible'))};document.head.appendChild(s)});
+  });
+  return window.__d3p;
+}
 
-/* — données → nœuds — */
+/* — données → nœuds, liens, simulation — */
 function carteBuild(data){
-  const C=CARTE,old=new Map();
-  C.gnodes.forEach(g=>old.set('g:'+g.nom,g));C.nnodes.forEach(n=>old.set(n.id,n));
-  const defOpen=data.notes.length<=CARTE_OPEN_MAX,gmap=new Map();
-  C.gnodes=data.groupes.map((g,i)=>{
-    const o=old.get('g:'+g.nom),a=i*2.39996,rad=150*Math.sqrt(i+.3);
-    const node={type:'g',nom:g.nom,nb:g.nb_notes,theme:g.theme_principal,color:tc(g.theme_principal)[0],r:16+Math.sqrt(g.nb_notes)*5.5,
-      x:o?o.x:Math.cos(a)*rad,y:o?o.y:Math.sin(a)*rad,vx:0,vy:0,open:o?o.open:defOpen,notes:[],R:0};
+  const C=CARTE,old=new Map(),first=!C.nodes.length;
+  C.nodes.forEach(n=>old.set(n.type==='g'?'g:'+n.nom:n.id,n));
+  const col=carteColors(data.groupes.map(g=>g.nom)),gmap=new Map();
+  C.groups=data.groupes.map((g,i)=>{
+    const o=old.get('g:'+g.nom),a=i*2.39996,rad=60*Math.sqrt(i+1);
+    const node={type:'g',nom:g.nom,nb:g.nb_notes,theme:g.theme_principal,rgb:col[g.nom],r:7+2.4*Math.sqrt(g.nb_notes),
+      x:o?o.x:Math.cos(a)*rad,y:o?o.y:Math.sin(a)*rad,vx:0,vy:0,on:!C.hidden.has(g.nom),notes:[]};
     gmap.set(g.nom,node);return node;
   });
   C.byId=new Map();
-  C.nnodes=data.notes.map(d=>{
-    const g=gmap.get(d.groupe),o=old.get(d.id),a=Math.random()*6.283,L=g.r+20+Math.random()*30;
-    const n={type:'n',id:d.id,d,g,color:tc(d.theme)[0],r:4,adj:[],ph:Math.random()*6.283,vx:0,vy:0,
-      x:o?o.x:g.x+Math.cos(a)*L,y:o?o.y:g.y+Math.sin(a)*L,
+  C.notes=data.notes.map(d=>{
+    const g=gmap.get(d.groupe),o=old.get(d.id),a=Math.random()*TAU,L=16+Math.random()*34;
+    const n={type:'n',id:d.id,d,g,rgb:g.rgb,adj:[],deg:0,r:2.4,x:o?o.x:g.x+Math.cos(a)*L,y:o?o.y:g.y+Math.sin(a)*L,vx:0,vy:0,
       hay:normTxt([d.titre,d.donnee,d.explication,d.source,d.reference,d.groupe,d.detail].join(' '))};
     g.notes.push(n);C.byId.set(d.id,n);return n;
   });
   C.links=[];
   for(const l of data.liens){
     const a=C.byId.get(l.a),b=C.byId.get(l.b);if(!a||!b)continue;
-    const L={a,b,type:l.type,raison:l.raison,force:l.force,ph:Math.random()*6.283};
-    C.links.push(L);a.adj.push({o:b,l:L});b.adj.push({o:a,l:L});
+    const L={source:a,target:b,a,b,type:l.type,raison:l.raison,force:l.force,vis:false};
+    C.links.push(L);a.adj.push({o:b,l:L});b.adj.push({o:a,l:L});a.deg++;b.deg++;
   }
-  C.nnodes.forEach(n=>{n.r=3.6+Math.min(3,n.adj.length*.5)});
-  const gl=new Map();
-  for(const L of C.links){if(L.a.g===L.b.g)continue;const x=L.a.g,y=L.b.g,key=x.nom<y.nom?x.nom+'\u0001'+y.nom:y.nom+'\u0001'+x.nom;
-    const e=gl.get(key)||{a:x,b:y,c:0};e.c++;gl.set(key,e)}
-  C.glinks=[...gl.values()];
-  C.sel=null;C.selLink=null;C.focus=null;
-  carteRebuildVisible();
-  if(!old.size){for(let i=0;i<170;i++)carteStep();C.alpha=.4}else C.alpha=.5;
+  C.notes.forEach(n=>{n.r=2.3+1.15*Math.sqrt(n.deg)});
+  C.spokes=C.notes.map(n=>({source:n.g,target:n,j:.8+Math.random()*.5}));
+  if(!C.sim){
+    C.sim=d3.forceSimulation().alphaDecay(.028).alphaMin(.02).velocityDecay(.4).stop()
+      .force('charge',d3.forceManyBody().strength(n=>n.type==='g'?-170-16*Math.sqrt(n.nb):-9).distanceMax(520).theta(.95))
+      .force('collide',d3.forceCollide(n=>n.r+(n.type==='g'?9:2)).strength(.8).iterations(1))
+      .force('x',d3.forceX(0).strength(n=>n.type==='g'?.04:.007))
+      .force('y',d3.forceY(0).strength(n=>n.type==='g'?.04:.007));
+  }
+  C.sel=null;C.hover=null;C.selLink=null;
+  carteRefresh(false);
+  if(first){C.sim.alpha(1);for(let i=0;i<240;i++)C.sim.tick();carteFit(false)}else carteReheat(.35);
   carteApplySearch(true);
 }
-function carteRebuildVisible(){
-  const C=CARTE,agg=new Map();C.vlinks=[];
-  for(const L of C.links){
-    const ra=L.a.g.open?L.a:L.a.g,rb=L.b.g.open?L.b:L.b.g;
-    if(L.a.g.open&&L.b.g.open){C.vlinks.push(L);continue}
-    if(ra===rb)continue;
-    const ka=ra.type==='g'?'g'+ra.nom:'n'+ra.id,kb=rb.type==='g'?'g'+rb.nom:'n'+rb.id,key=ka<kb?ka+'|'+kb:kb+'|'+ka;
-    const e=agg.get(key)||{a:ra,b:rb,c:0};e.c++;agg.set(key,e);
-  }
-  C.agg=[...agg.values()];
+/* recalcule nœuds et liens visibles (groupes cochés, types, force minimale) et relance doucement la simulation */
+function carteRefresh(reheat){
+  const C=CARTE;
+  C.nodes=[];for(const g of C.groups)if(g.on){C.nodes.push(g);for(const n of g.notes)C.nodes.push(n)}
+  C.visLinks=[];
+  for(const l of C.links){l.vis=l.a.g.on&&l.b.g.on&&l.force>=C.minF&&C.types[l.type]!==false;if(l.vis)C.visLinks.push(l)}
+  C.maxR=C.nodes.reduce((m,n)=>Math.max(m,n.r),8);
+  C.sim.nodes(C.nodes)
+    .force('spoke',d3.forceLink(C.spokes.filter(s=>s.source.on)).distance(s=>s.source.r+s.target.r+6+2.1*Math.sqrt(s.source.nb)*s.j).strength(.6))
+    .force('rel',d3.forceLink(C.visLinks).distance(95).strength(l=>.012*l.force));
+  if(C.sel&&!C.sel.on&&C.sel.type==='g')C.sel=null;if(C.sel&&C.sel.type==='n'&&!C.sel.g.on)C.sel=null;
+  if(C.selLink&&!C.selLink.vis)C.selLink=null;C.hover=null;
+  carteFocusCompute();C.quadDirty=true;carteStats();
+  if(reheat)carteReheat(.3);else carteDirty();
+}
+function carteReheat(a){
+  const C=CARTE;C.sim.alpha(Math.max(C.sim.alpha(),a));
+  if(C.reduced){for(let i=0;i<160;i++)C.sim.tick();C.quadDirty=true;carteDirty()}else carteWake();
+}
+function carteStats(){
+  const C=CARTE,n=C.nodes.length-C.groups.filter(g=>g.on).length,g=C.groups.filter(x=>x.on).length;
+  const s=document.getElementById('carte-stats'),nl=document.getElementById('carte-nliens');
+  if(s)s.textContent=`${n} notes, ${g} groupes, ${C.visLinks.length} liens`;
+  if(nl)nl.textContent=C.visLinks.length+' affichés';
 }
 
-/* — simulation de forces légère — */
-function carteStep(){
-  const C=CARTE,gs=C.gnodes;
-  for(const g of gs)g.R=g.open?g.r+24+8*Math.sqrt(g.notes.length):g.r;
-  for(let i=0;i<gs.length;i++){
-    const a=gs[i];
-    for(let j=i+1;j<gs.length;j++){
-      const b=gs[j];let dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
-      if(d<.01){dx=Math.random()-.5;dy=Math.random()-.5;d=.7}
-      const min=a.R+b.R+34;
-      if(d<min){const f=(min-d)*.07/d;a.vx-=dx*f;a.vy-=dy*f;b.vx+=dx*f;b.vy+=dy*f}
-    }
-    a.vx-=a.x*.0022;a.vy-=a.y*.0022;
-  }
-  for(const L of C.glinks){
-    const dx=L.b.x-L.a.x,dy=L.b.y-L.a.y,d=Math.hypot(dx,dy)||1,want=L.a.R+L.b.R+80,f=(d-want)/d*.0012*Math.min(L.c,8);
-    L.a.vx+=dx*f;L.a.vy+=dy*f;L.b.vx-=dx*f;L.b.vy-=dy*f;
-  }
-  for(const g of gs){
-    if(!g.open)continue;
-    const m=g.notes;
-    for(let i=0;i<m.length;i++){
-      const n=m[i],dx=n.x-g.x,dy=n.y-g.y,d=Math.hypot(dx,dy)||1,L=g.r+16+6.2*Math.sqrt(i+1),f=(d-L)/d*.09;
-      n.vx-=dx*f;n.vy-=dy*f;
-      for(let j=i+1;j<m.length;j++){
-        const o=m[j],ex=o.x-n.x,ey=o.y-n.y,e2=ex*ex+ey*ey;
-        if(e2<576){const e=Math.sqrt(e2)||.5,p=(24-e)*.05/e;n.vx-=ex*p;n.vy-=ey*p;o.vx+=ex*p;o.vy+=ey*p}
-      }
-    }
-  }
-  for(const l of C.vlinks){
-    if(l.a.g===l.b.g)continue;
-    const dx=l.b.x-l.a.x,dy=l.b.y-l.a.y,d=Math.hypot(dx,dy)||1,f=(d-140)/d*.00018*l.force;
-    l.a.vx+=dx*f;l.a.vy+=dy*f;l.b.vx-=dx*f;l.b.vy-=dy*f;
-  }
-  for(const g of gs){
-    g.vx*=.8;g.vy*=.8;g.x+=g.vx;g.y+=g.vy;
-    if(g.open)for(const n of g.notes){n.vx*=.8;n.vy*=.8;n.x+=n.vx;n.y+=n.vy}
-  }
+/* — sélection / survol : le nœud, ses voisins directs et leurs liens restent à pleine intensité — */
+function carteFocusCompute(){
+  const C=CARTE,fn=C.sel||C.hover;C.focusNode=null;C.focus=null;
+  if(C.selLink){C.focus=new Set([C.selLink.a,C.selLink.b]);return}
+  if(!fn)return;
+  const f=new Set([fn]);C.focusNode=fn;
+  if(fn.type==='n'){f.add(fn.g);for(const e of fn.adj)if(e.l.vis)f.add(e.o)}else fn.notes.forEach(n=>f.add(n));
+  C.focus=f;
+}
+function carteSelect(n){const C=CARTE;C.sel=n;C.selLink=null;carteFocusCompute();carteDirty()}
+function carteLit(l){const C=CARTE;
+  if(C.selLink)return l===C.selLink;
+  if(C.focusNode){const fn=C.focusNode;return fn.type==='n'?(l.a===fn||l.b===fn):(C.focus.has(l.a)&&C.focus.has(l.b))}
+  if(C.match)return C.match.has(l.a)&&C.match.has(l.b);
+  return true;
 }
 
 /* — rendu — */
-function carteDraw(t){
-  const C=CARTE,ctx=C.ctx;if(!ctx)return;
-  const k=C.v.k,vx=C.v.x,vy=C.v.y,W=C.W,H=C.H,br=!C.reduced;
-  ctx.setTransform(C.dpr,0,0,C.dpr,0,0);ctx.clearRect(0,0,W,H);
-  ctx.translate(vx,vy);ctx.scale(k,k);
-  const on=(x,y,m)=>{const sx=x*k+vx,sy=y*k+vy;return sx>-m&&sx<W+m&&sy>-m&&sy<H+m};
-  const dim=n=>{let a=1;if(C.focus&&!C.focus.has(n))a=.12;
-    if(C.match){const hit=n.type==='n'?C.match.has(n):C.matchG.has(n);if(!hit)a=Math.min(a,.16)}return a};
-  const fs=px=>px/k;
-  // liens agrégés (groupes repliés)
-  for(const e of C.agg){
-    const a=Math.min(dim(e.a),dim(e.b));if(!on(e.a.x,e.a.y,400)&&!on(e.b.x,e.b.y,400))continue;
-    ctx.strokeStyle=`rgba(167,139,250,${.28*a})`;ctx.lineWidth=(1+Math.log2(1+e.c)*.9)/Math.sqrt(k);
-    ctx.beginPath();ctx.moveTo(e.a.x,e.a.y);ctx.lineTo(e.b.x,e.b.y);ctx.stroke();
-  }
-  // rayons groupe → notes
-  for(const g of C.gnodes){
-    if(!g.open)continue;const dg=dim(g);
-    ctx.lineWidth=.8/k;
-    for(const n of g.notes){
-      if(!on(n.x,n.y,40))continue;const a=Math.min(dg,dim(n))*.14;
-      ctx.strokeStyle=`rgba(${SIM},${a})`;ctx.beginPath();ctx.moveTo(g.x,g.y);ctx.lineTo(n.x,n.y);ctx.stroke();
-    }
-  }
-  // liens entre notes : vert doux = similaire, orange = opposé ; épaisseur = force
-  for(const l of C.vlinks){
-    const a=l.a,b=l.b;if(!on(a.x,a.y,60)&&!on(b.x,b.y,60))continue;
-    const sel=C.selLink===l||(C.sel&&(C.sel===a||C.sel===b));
-    let al=Math.min(dim(a),dim(b))*(.5+(br?.12*Math.sin(t*.0012+l.ph):0));if(sel)al=.95;
-    const c=l.type==='opposé'?'251,146,60':'110,231,183';
-    ctx.strokeStyle=`rgba(${c},${al})`;ctx.lineWidth=(.6+l.force*.4)/Math.sqrt(k)*(sel?1.5:1);
-    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
-  }
-  // groupes
-  ctx.textAlign='center';ctx.textBaseline='middle';
-  for(const g of C.gnodes){
-    if(!on(g.x,g.y,g.r*k+120))continue;
-    const al=dim(g),[r,gg,b]=hex2rgb(g.color);ctx.globalAlpha=al;
-    if(g.open){ctx.strokeStyle=`rgba(${SIM},.22)`;ctx.lineWidth=1/k;ctx.setLineDash([3/k,5/k]);ctx.beginPath();ctx.arc(g.x,g.y,g.R-4,0,6.2832);ctx.stroke();ctx.setLineDash([])}
-    const gr=ctx.createRadialGradient(g.x-g.r*.3,g.y-g.r*.3,g.r*.1,g.x,g.y,g.r);
-    gr.addColorStop(0,`rgba(${r},${gg},${b},.95)`);gr.addColorStop(1,'rgba(76,50,170,.62)');
-    ctx.fillStyle=gr;ctx.beginPath();ctx.arc(g.x,g.y,g.r,0,6.2832);ctx.fill();
-    ctx.strokeStyle=C.sel===g?'#fff':'rgba(196,176,255,.65)';ctx.lineWidth=(C.sel===g?2.4:1.2)/k;ctx.stroke();
-    ctx.fillStyle='#fff';ctx.font=`700 ${Math.min(g.r*.85,18)}px -apple-system,sans-serif`;ctx.fillText(g.nb,g.x,g.y+.5);
-    ctx.font=`600 ${fs(12)}px -apple-system,sans-serif`;ctx.lineWidth=3/k;ctx.strokeStyle='rgba(22,18,48,.9)';
-    const lab=coupe(g.nom,24),ly=g.y+g.r+fs(13);ctx.strokeText(lab,g.x,ly);ctx.fillStyle='rgba(255,255,255,.92)';ctx.fillText(lab,g.x,ly);
-    if(C.match&&C.matchG.has(g)&&!g.open){ // badge : nombre de résultats cachés dans le groupe replié
-      const c=g.notes.filter(n=>C.match.has(n)).length;ctx.fillStyle='#C4B0FF';ctx.beginPath();ctx.arc(g.x+g.r*.75,g.y-g.r*.75,fs(9),0,6.2832);ctx.fill();
-      ctx.fillStyle='#161230';ctx.font=`700 ${fs(10)}px -apple-system,sans-serif`;ctx.fillText(c,g.x+g.r*.75,g.y-g.r*.75+.5);
-    }
-    ctx.globalAlpha=1;
+function labelW(ctx,txt,font){const C=CARTE,key=font+'|'+txt;let w=C.wcache.get(key);if(w==null){ctx.font=font;w=ctx.measureText(txt).width;if(C.wcache.size>4000)C.wcache.clear();C.wcache.set(key,w)}return w}
+function carteDraw(){
+  const C=CARTE,ctx=C.ctx;if(!ctx||!C.W)return;
+  const k=C.v.k,vx=C.v.x,vy=C.v.y,W=C.W,H=C.H,dpr=C.dpr,f=C.focus,m=C.match,dimmed=!!(f||m);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const mg=40/k,wl=-vx/k-mg,wr=(W-vx)/k+mg,wt=-vy/k-mg,wb=(H-vy)/k+mg,inV=(x,y)=>x>wl&&x<wr&&y>wt&&y<wb;
+  const lit=n=>(!f||f.has(n))&&(!m||(n.type==='n'?m.has(n):C.matchG.has(n)));
+  ctx.save();ctx.translate(vx,vy);ctx.scale(k,k);ctx.lineCap='round';
+  // halo lumineux des groupes
+  for(const g of C.groups){if(!g.on||!inV(g.x,g.y))continue;
+    const R=g.r*3.4,a=dimmed&&!lit(g)?.03:.2,gr=ctx.createRadialGradient(g.x,g.y,g.r*.5,g.x,g.y,R);
+    gr.addColorStop(0,`rgba(${g.rgb},${a})`);gr.addColorStop(1,`rgba(${g.rgb},0)`);ctx.fillStyle=gr;ctx.beginPath();ctx.arc(g.x,g.y,R,0,TAU);ctx.fill()}
+  // fins traits groupe → notes
+  ctx.lineWidth=.8/k;
+  const spokes=(want,alpha)=>{for(const g of C.groups){if(!g.on)continue;ctx.strokeStyle=`rgba(${g.rgb},${alpha})`;ctx.beginPath();let any=false;
+    for(const n of g.notes){if(lit(g)&&lit(n)!==want)continue;if(!lit(g)&&want)continue;if(!inV(n.x,n.y)&&!inV(g.x,g.y))continue;ctx.moveTo(g.x,g.y);ctx.lineTo(n.x,n.y);any=true}
+    if(any)ctx.stroke()}};
+  if(!dimmed)spokes(true,.2);else{spokes(false,DIM*.3);spokes(true,.55)}
+  // liens entre notes : vert = similaire, orange = opposé ; épaisseur = force ; tous peu opaques tant que rien n'est sélectionné
+  const line=(l)=>{ctx.moveTo(l.a.x,l.a.y);ctx.lineTo(l.b.x,l.b.y)};
+  const seen=l=>inV(l.a.x,l.a.y)||inV(l.b.x,l.b.y);
+  if(!dimmed){
+    for(const col of [COL_SIM,COL_OPP])for(let fo=1;fo<=5;fo++){
+      ctx.strokeStyle=`rgba(${col},${.1+.045*fo})`;ctx.lineWidth=(.7+.22*fo)/k;ctx.beginPath();let any=false;
+      for(const l of C.visLinks){if(l.force!==fo||(col===COL_OPP)!==(l.type==='opposé')||!seen(l))continue;line(l);any=true}
+      if(any)ctx.stroke()}
+  }else{
+    ctx.strokeStyle=`rgba(190,180,255,${DIM*.35})`;ctx.lineWidth=.7/k;ctx.beginPath();
+    for(const l of C.visLinks)if(!carteLit(l)&&seen(l))line(l);ctx.stroke();
+    for(const l of C.visLinks){if(!carteLit(l)||!seen(l))continue;
+      ctx.strokeStyle=`rgba(${l.type==='opposé'?COL_OPP:COL_SIM},${l===C.selLink?1:.9})`;ctx.lineWidth=(1+.45*l.force)/k*(l===C.selLink?1.5:1);ctx.beginPath();line(l);ctx.stroke()}
   }
   // notes
-  ctx.textAlign='left';
-  for(const g of C.gnodes){
-    if(!g.open)continue;
-    for(const n of g.notes){
-      const ox=br?Math.sin(t*.0009+n.ph)*1.1:0,oy=br?Math.cos(t*.0008+n.ph)*1.1:0,x=n.x+ox,y=n.y+oy;
-      if(!on(x,y,40))continue;
-      const al=dim(n),hit=C.match&&C.match.has(n),isSel=C.sel===n,[r,gg,b]=hex2rgb(n.color);
-      ctx.globalAlpha=al;ctx.fillStyle=`rgb(${r},${gg},${b})`;ctx.beginPath();ctx.arc(x,y,n.r,0,6.2832);ctx.fill();
-      if(isSel||hit){ctx.strokeStyle=isSel?'#fff':'#C4B0FF';ctx.lineWidth=(isSel?2:1.6)/k;ctx.beginPath();ctx.arc(x,y,n.r+3/k+(hit&&br?1.5*Math.sin(t*.004):0),0,6.2832);ctx.stroke()}
-      const near=C.focus&&C.focus.has(n);
-      if((k>=LABEL_ZOOM||isSel||near||hit)&&al>.3){ // libellés seulement à partir d'un certain zoom
-        ctx.font=`${fs(10.5)}px -apple-system,sans-serif`;ctx.lineWidth=3/k;ctx.strokeStyle='rgba(22,18,48,.9)';
-        const lab=coupe(n.d.titre,26);ctx.strokeText(lab,x+n.r+fs(4),y);ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillText(lab,x+n.r+fs(4),y);
-      }
-      ctx.globalAlpha=1;
-    }
-  }
+  for(const g of C.groups){if(!g.on)continue;ctx.fillStyle=`rgb(${g.rgb})`;
+    for(const n of g.notes){if(!inV(n.x,n.y))continue;
+      ctx.globalAlpha=dimmed?(lit(n)?1:DIM):.92;ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,TAU);ctx.fill()}}
+  ctx.globalAlpha=1;
+  if(m){ctx.strokeStyle='#fff';ctx.lineWidth=1.5/k;for(const n of m){if(!n.g.on||!inV(n.x,n.y))continue;ctx.beginPath();ctx.arc(n.x,n.y,n.r+2.6/k,0,TAU);ctx.stroke()}}
+  // nœuds de groupe
+  for(const g of C.groups){if(!g.on||!inV(g.x,g.y))continue;
+    ctx.globalAlpha=dimmed&&!lit(g)?.4:1;
+    ctx.fillStyle=`rgb(${g.rgb})`;ctx.beginPath();ctx.arc(g.x,g.y,g.r,0,TAU);ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.3/k;ctx.stroke();
+    ctx.fillStyle='rgba(22,18,48,.28)';ctx.beginPath();ctx.arc(g.x+g.r*.18,g.y+g.r*.22,g.r*.62,0,TAU);ctx.fill()}
+  ctx.globalAlpha=1;
+  const sn=C.sel||C.hover;
+  if(sn&&sn.on!==false&&!(sn.type==='n'&&!sn.g.on)){ctx.strokeStyle=C.sel?'#fff':'rgba(255,255,255,.6)';ctx.lineWidth=(C.sel?2:1.4)/k;ctx.beginPath();ctx.arc(sn.x,sn.y,sn.r+3.5/k,0,TAU);ctx.stroke()}
+  ctx.restore();
+  // libellés (en pixels écran, sans chevauchement)
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.textBaseline='middle';
+  const rects=[],hit=(a)=>{for(const r of rects)if(a[0]<r[2]&&a[2]>r[0]&&a[1]<r[3]&&a[3]>r[1])return true;return false};
+  const FG='600 13px '+FONT,FN='400 11px '+FONT;
+  ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=3.5;ctx.strokeStyle='rgba(22,18,48,.92)';
+  const gl=C.groups.filter(g=>g.on&&inV(g.x,g.y)).sort((a,b)=>(b===C.sel)-(a===C.sel)||b.nb-a.nb);
+  for(const g of gl){
+    const sx=g.x*k+vx,sy=g.y*k+vy+g.r*k+9,txt=coupe(g.nom,24),w=labelW(ctx,txt,FG),r=[sx-w/2-3,sy-8,sx+w/2+3,sy+8];
+    if(g!==C.sel&&hit(r))continue;   // pas de nom par-dessus un autre : le plus gros groupe gagne
+    rects.push(r);
+    ctx.globalAlpha=dimmed&&!lit(g)?.4:1;ctx.font=FG;ctx.strokeText(txt,sx,sy);ctx.fillStyle='#fff';ctx.fillText(txt,sx,sy)}
+  ctx.textAlign='left';ctx.font=FN;
+  const showAll=k>=LABEL_K,fade=Math.max(0,Math.min(1,(k-LABEL_K)/.35)),cand=[];
+  for(const g of C.groups){if(!g.on)continue;for(const n of g.notes){
+    if(!inV(n.x,n.y))continue;
+    let pr=99;
+    if(n===C.sel)pr=0;else if(f&&f.has(n)&&n.type==='n')pr=1;else if(m&&m.has(n))pr=2;else if(showAll&&!dimmed)pr=3;
+    if(pr<99)cand.push({n,pr})}}
+  cand.sort((a,b)=>a.pr-b.pr||b.n.deg-a.n.deg);
+  for(let i=0;i<cand.length&&i<170;i++){
+    const {n,pr}=cand[i],sx=n.x*k+vx+n.r*k+5,sy=n.y*k+vy,txt=coupe(n.d.titre,pr<=1?46:30),w=labelW(ctx,txt,FN),r=[sx-2,sy-8,sx+w+2,sy+8];
+    if(pr>0&&hit(r))continue;
+    rects.push(r);ctx.globalAlpha=pr===3?fade:1;ctx.font=FN;ctx.strokeText(txt,sx,sy);ctx.fillStyle=pr===1?'#fff':'rgba(238,234,255,.86)';ctx.fillText(txt,sx,sy)}
+  ctx.globalAlpha=1;
 }
 
-/* — boucle d'animation : rAF, ralentie au repos, suspendue si l'onglet est caché / l'écran fermé — */
+/* — boucle : rAF seulement quand quelque chose bouge (simulation, geste, animation de caméra) — */
+function carteDirty(){CARTE.dirty=true;carteWake()}
 function carteWake(){const C=CARTE;if(!C.active||C.raf||document.hidden)return;C.raf=requestAnimationFrame(carteTick)}
 function carteTick(ts){
   const C=CARTE;C.raf=0;if(!C.active||document.hidden)return;
-  const sim=C.alpha>.02,busy=sim||C.interacting||C.anim;
-  if(!busy){
-    if(C.reduced){carteDraw(ts);return}                              // mouvement réduit : un seul dessin, pas de boucle
-    if(ts-C.last<60){C.raf=requestAnimationFrame(carteTick);return}  // repos : ~16 images/s (respiration très légère)
-  }
-  C.last=ts;
+  let moving=false;
   if(C.anim){
     const a=C.anim,p=Math.min(1,(ts-a.t0)/a.dur),e=1-Math.pow(1-p,3);
-    if(a.node){a.t.x=C.W/2-a.node.x*a.t.k;a.t.y=C.H/2-a.node.y*a.t.k}
     C.v.x=a.f.x+(a.t.x-a.f.x)*e;C.v.y=a.f.y+(a.t.y-a.f.y)*e;C.v.k=a.f.k+(a.t.k-a.f.k)*e;
-    if(p>=1)C.anim=null;
+    if(p>=1)C.anim=null;moving=true;
   }
-  if(sim){carteStep();C.alpha*=.985}
-  carteDraw(ts);
-  C.raf=requestAnimationFrame(carteTick);
+  if(C.sim&&(C.dragNode||C.sim.alpha()>C.sim.alphaMin())){C.sim.tick();C.quadDirty=true;moving=true}   // simulation en pause dès qu'elle est stable
+  if(C.dirty||moving){carteDraw();C.dirty=false}
+  if(moving||C.interacting)C.raf=requestAnimationFrame(carteTick);
 }
-function carteGoto(wx,wy,k,node){const C=CARTE;k=Math.max(K_MIN,Math.min(K_MAX,k));
-  C.anim={t0:performance.now(),dur:380,node,f:{...C.v},t:{x:C.W/2-wx*k,y:C.H/2-wy*k,k}};carteWake()}
-function carteFit(animate,nodes){
-  const C=CARTE;let list=nodes;
-  if(!list){list=[];for(const g of C.gnodes){list.push({x:g.x,y:g.y,r:Math.max(g.r+16,64)});  // 64 ≈ demi-largeur du libellé du groupe
-    if(g.open)for(const n of g.notes)list.push({x:n.x,y:n.y,r:8})}}
-  if(!list.length||!C.W)return;
+function carteAnimTo(x,y,k){const C=CARTE;
+  if(C.reduced){C.v.x=x;C.v.y=y;C.v.k=k;carteDirty();return}
+  C.anim={t0:performance.now(),dur:420,f:{...C.v},t:{x,y,k}};carteWake()}
+function carteFit(animate,list,opt){
+  const C=CARTE;list=list||C.nodes;if(!list.length||!C.W)return;
   let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
-  for(const n of list){const r=n.r||10;x0=Math.min(x0,n.x-r);y0=Math.min(y0,n.y-r);x1=Math.max(x1,n.x+r);y1=Math.max(y1,n.y+r)}
-  const tb=document.querySelector('.carte-top'),pad=50,top=(tb?tb.offsetHeight:70),k=Math.max(K_MIN,Math.min(1.6,Math.min(C.W/(x1-x0+pad),(C.H-top)/(y1-y0+pad))));
-  const cx=(x0+x1)/2,cy=(y0+y1)/2,ty=top/2;
-  if(animate){C.anim={t0:performance.now(),dur:380,f:{...C.v},t:{x:C.W/2-cx*k,y:C.H/2+ty-cy*k,k}};carteWake()}
-  else{C.v.k=k;C.v.x=C.W/2-cx*k;C.v.y=C.H/2+ty-cy*k;carteWake()}
+  for(const n of list){const r=(n.r||4)+(n.type==='g'?14:6);x0=Math.min(x0,n.x-r);y0=Math.min(y0,n.y-r);x1=Math.max(x1,n.x+r);y1=Math.max(y1,n.y+r)}
+  const tb=document.querySelector('.carte-top'),top=(tb?tb.offsetHeight:70)+6,bot=34,pad=30,aw=C.W-pad,ah=C.H-top-bot-pad;
+  const k=Math.max(K_MIN,Math.min((opt&&opt.maxK)||2.4,Math.min(aw/(x1-x0||1),ah/(y1-y0||1)))),cx=(x0+x1)/2,cy=(y0+y1)/2;
+  const tx=C.W/2-cx*k,ty=top+(C.H-top-bot)/2-cy*k;
+  if(animate)carteAnimTo(tx,ty,k);else{C.v.k=k;C.v.x=tx;C.v.y=ty;carteDirty()}
 }
 
-/* — sélection, recherche, feuilles — */
-function carteFocus(){
-  const C=CARTE,s=C.sel;C.focus=null;if(!s&&!C.selLink)return;const f=new Set();
-  if(C.selLink){const l=C.selLink;f.add(l.a);f.add(l.b);f.add(l.a.g);f.add(l.b.g)}
-  else if(s.type==='n'){f.add(s);f.add(s.g);for(const e of s.adj){f.add(e.o);f.add(e.o.g)}}
-  else{f.add(s);s.notes.forEach(n=>{f.add(n);n.adj.forEach(e=>f.add(e.o.g))});for(const L of C.glinks){if(L.a===s)f.add(L.b);else if(L.b===s)f.add(L.a)}}
-  C.focus=f;
+/* — recherche : met en évidence les notes trouvées et recentre la vue dessus — */
+function carteApplySearch(keep){
+  const C=CARTE,q=normTxt(C.q).trim(),cnt=document.getElementById('carte-count');
+  if(q.length<2){C.match=null;C.matchG=null;cnt.textContent='';carteDirty();return}
+  const m=new Set(),mg=new Set();
+  for(const n of C.notes)if(n.g.on&&n.hay.includes(q)){m.add(n);mg.add(n.g)}
+  C.match=m;C.matchG=mg;cnt.textContent=m.size?m.size+(m.size>1?' résultats':' résultat'):'aucun';
+  carteDirty();
+  if(!keep&&m.size)carteFit(true,[...m],{maxK:3.2});
 }
-function carteHit(sx,sy){
-  const C=CARTE,k=C.v.k,wx=(sx-C.v.x)/k,wy=(sy-C.v.y)/k;let best=null,bd=1e9;
-  for(const g of C.gnodes){if(!g.open)continue;
-    for(const n of g.notes){const d=Math.hypot(n.x-wx,n.y-wy)*k;if(d<Math.max(n.r*k,14)&&d<bd){bd=d;best=n}}}
-  if(best)return{t:'n',n:best};
-  for(let i=C.gnodes.length-1;i>=0;i--){const g=C.gnodes[i];if(Math.hypot(g.x-wx,g.y-wy)*k<=Math.max(g.r*k,16)+3)return{t:'g',n:g}}
-  let bl=null,ld=11;
-  for(const l of C.vlinks){
-    const ax=l.a.x*k+C.v.x,ay=l.a.y*k+C.v.y,bx=l.b.x*k+C.v.x,by=l.b.y*k+C.v.y,dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy||1;
-    const t=Math.max(0,Math.min(1,((sx-ax)*dx+(sy-ay)*dy)/L2)),d=Math.hypot(sx-(ax+t*dx),sy-(ay+t*dy));
-    if(d<ld){ld=d;bl=l}
-  }
-  return bl?{t:'l',l:bl}:null;
+function carteSearch(v){CARTE.q=v;clearTimeout(CARTE.qt);CARTE.qt=setTimeout(()=>carteApplySearch(false),380)}
+function carteSearchEnter(){clearTimeout(CARTE.qt);carteApplySearch(false)}
+
+/* — panneau Outils — */
+function toggleOutils(){
+  const p=document.getElementById('carte-tools'),g=document.getElementById('carte-gear'),on=!p.classList.contains('on');
+  p.classList.toggle('on',on);g.classList.toggle('on',on);
 }
-function carteToggleGroup(g){
-  const C=CARTE;g.open=!g.open;
-  g.notes.forEach(n=>{n.vx=n.vy=0;n.x=g.x+(g.open?(Math.random()-.5)*10:0);n.y=g.y+(g.open?(Math.random()-.5)*10:0)});
-  carteRebuildVisible();C.alpha=.7;carteGoto(g.x,g.y,Math.max(C.v.k,g.open?1:.8),g);
+function carteBuildTools(){
+  const C=CARTE;
+  document.getElementById('carte-groupes').innerHTML=C.groups.map((g,i)=>`<label class="trow"><input type="checkbox" ${g.on?'checked':''} onchange="carteSetGroup(${i},this.checked)"><i class="sw" style="background:rgb(${g.rgb})"></i><span class="tn">${esc(g.nom)}</span><span class="tc">${g.nb}</span></label>`).join('');
+  document.getElementById('ck-sim').checked=C.types['similaire']!==false;
+  document.getElementById('ck-opp').checked=C.types['opposé']!==false;
+  const r=document.getElementById('carte-force');r.value=C.minF;document.getElementById('carte-force-v').textContent=C.minF+' ou plus';
 }
-function carteTap(x,y){
-  const C=CARTE,h=carteHit(x,y);
-  const tools=document.getElementById('carte-tools');
-  if(tools.classList.contains('on')&&!h){toggleOutils();return}
-  C.selLink=null;
-  if(!h){C.sel=null;carteFocus();carteWake();return}
-  if(h.t==='n'){C.sel=h.n;carteFocus();carteWake();carteOpenNote(h.n.id)}
-  else if(h.t==='g'){C.sel=h.n;carteToggleGroup(h.n);carteFocus()}
-  else{C.sel=null;C.selLink=h.l;carteFocus();carteWake();carteOpenLink(h.l)}
-}
+function carteSetGroup(i,on){const C=CARTE,g=C.groups[i];g.on=on;on?C.hidden.delete(g.nom):C.hidden.add(g.nom);
+  if(on)g.notes.forEach(n=>{n.x=g.x+(Math.random()-.5)*30;n.y=g.y+(Math.random()-.5)*30});
+  carteSaveSettings();carteRefresh(true);carteApplySearch(true)}
+function carteToutGroupes(on){CARTE.groups.forEach((g,i)=>{g.on=on;on?CARTE.hidden.delete(g.nom):CARTE.hidden.add(g.nom)});carteBuildTools();carteSaveSettings();carteRefresh(true);carteApplySearch(true)}
+function carteSetType(t,on){CARTE.types[t]=on;carteSaveSettings();carteRefresh(true)}
+function carteSetForce(v){CARTE.minF=+v;document.getElementById('carte-force-v').textContent=v+' ou plus';carteSaveSettings();carteRefresh(true)}
+
+/* — feuilles : note complète / raison d'un lien — */
 async function carteOpenNote(id){
   const n=CARTE.byId.get(id);if(!n)return;const idx=id-2;
   if(!allNotes[idx]||(allNotes[idx]['Donnée']||'')!==n.d.donnee){try{await loadNotes()}catch(e){}}
   if(allNotes[idx]){openSheet(idx);return}
-  const d=n.d,ar=/[\u0600-\u06FF]/.test(d.donnee);   // secours : contenu issu de la carte
+  const d=n.d,ar=/[\u0600-\u06FF]/.test(d.donnee);
   document.getElementById('sheet-body').innerHTML=`<div style="margin-bottom:8px">${badge(d.theme)}</div><div class="sheet-title ${ar?'ar':''}">${esc(d.donnee)}</div><div class="sheet-source">${esc(d.source||'Sans source')}</div>${d.reference?`<div class="slabel">Référence</div><div class="svalue">${esc(d.reference)}</div>`:''}<div class="sdivider"></div>${d.explication?`<div class="slabel">Explication</div><div class="svalue">${esc(d.explication)}</div>`:''}`;
   document.getElementById('overlay').classList.add('open');
 }
@@ -664,73 +699,99 @@ function carteOpenLink(l){
   document.getElementById('sheet-body').innerHTML=`<div class="why-title">Pourquoi ces deux notes sont liées</div><div class="why-meta"><span class="lt ${opp?'lt-opp':'lt-sim'}">${opp?'Opposé':'Similaire'}</span><span class="why-force">${'★'.repeat(l.force)}${'☆'.repeat(5-l.force)}</span></div><div class="why-raison">${esc(l.raison||'—')}</div><div class="why-pair">${card(l.a)}${card(l.b)}</div>`;
   document.getElementById('overlay').classList.add('open');
 }
-function carteApplySearch(keep){
-  const C=CARTE,q=normTxt(C.q).trim(),cnt=document.getElementById('carte-count');
-  if(q.length<2){C.match=null;C.matchG=null;cnt.textContent='';carteWake();return}
-  const m=new Set(),mg=new Set();
-  for(const n of C.nnodes)if(n.hay.includes(q)){m.add(n);mg.add(n.g)}
-  C.match=m;C.matchG=mg;cnt.textContent=m.size?m.size+(m.size>1?' résultats':' résultat'):'aucun';
-  if(!keep&&m.size&&m.size<=80){let ch=false;for(const g of mg)if(!g.open){g.open=true;ch=true;g.notes.forEach(n=>{n.x=g.x+(Math.random()-.5)*10;n.y=g.y+(Math.random()-.5)*10})}
-    if(ch){carteRebuildVisible();C.alpha=.7}}
-  carteWake();
+
+/* — détection du nœud touché (d3.quadtree) et du lien touché — */
+function carteQuad(){const C=CARTE;if(C.quadDirty||!C.quad){C.quad=d3.quadtree().x(d=>d.x).y(d=>d.y).addAll(C.nodes);C.quadDirty=false}return C.quad}
+function carteHitNode(sx,sy){
+  const C=CARTE;if(!C.nodes.length)return null;
+  const k=C.v.k,wx=(sx-C.v.x)/k,wy=(sy-C.v.y)/k,pad=(C.touch?17:9)/k,reach=C.maxR+pad;let best=null,bs=1e9;
+  carteQuad().visit((q,x0,y0,x1,y1)=>{
+    if(!q.length){let p=q;do{const d=p.data,dist=Math.hypot(d.x-wx,d.y-wy);
+      if(dist<=d.r+pad){const s=dist-d.r-(d.type==='n'?2/k:0);if(s<bs){bs=s;best=d}}}while(p=p.next)}
+    return x0>wx+reach||x1<wx-reach||y0>wy+reach||y1<wy-reach;
+  });
+  return best;
 }
-function carteSearch(v){CARTE.q=v;clearTimeout(CARTE.qt);CARTE.qt=setTimeout(()=>carteApplySearch(false),140)}
-function carteSearchEnter(){
-  clearTimeout(CARTE.qt);carteApplySearch(false);
-  const C=CARTE;if(C.match&&C.match.size)setTimeout(()=>carteFit(true,[...C.match].map(n=>({x:n.x,y:n.y,r:30}))),450);
+function carteHitLink(sx,sy){
+  const C=CARTE,k=C.v.k,tol=C.touch?13:8;let bl=null,ld=tol;
+  for(const l of C.visLinks){if(C.focus&&!carteLit(l))continue;
+    const ax=l.a.x*k+C.v.x,ay=l.a.y*k+C.v.y,bx=l.b.x*k+C.v.x,by=l.b.y*k+C.v.y,dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy||1;
+    const t=Math.max(0,Math.min(1,((sx-ax)*dx+(sy-ay)*dy)/L2)),d=Math.hypot(sx-(ax+t*dx),sy-(ay+t*dy));
+    if(d<ld){ld=d;bl=l}}
+  return bl;
 }
-function toggleOutils(){
-  const p=document.getElementById('carte-tools'),g=document.getElementById('carte-gear'),on=!p.classList.contains('on');
-  p.classList.toggle('on',on);g.classList.toggle('on',on);
+/* tap : 1er tap = sélection (voisins mis en avant) ; 2e tap sur une note = texte complet ; tap sur un lien = sa raison ; tap dans le vide = désélection */
+function carteTap(x,y){
+  const C=CARTE,tools=document.getElementById('carte-tools');
+  const n=carteHitNode(x,y),l=n?null:carteHitLink(x,y);
+  if(tools.classList.contains('on')&&!n&&!l){toggleOutils();return}
+  if(n){
+    if(n.type==='n'){if(C.sel===n)carteOpenNote(n.id);else carteSelect(n)}
+    else{if(C.sel===n)carteFit(true,[n,...n.notes],{maxK:4});else carteSelect(n)}   // 2e tap sur un groupe : cadre son amas
+  }else if(l){C.sel=null;C.selLink=l;carteFocusCompute();carteDirty();carteOpenLink(l)}
+  else if(C.sel||C.selLink)carteSelect(null);
 }
 
-/* — gestes (Pointer Events) : glisser = déplacer, pincer = zoomer, tap = sélectionner — */
+/* — gestes (Pointer Events) : glisser = déplacer la vue (ou un nœud), pincer = zoomer, tap = sélectionner — */
 function carteInit(){
   const C=CARTE;if(C.inited)return;C.inited=true;
   C.cv=document.getElementById('carte-cv');C.ctx=C.cv.getContext('2d');
   const cv=C.cv,pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+  const world=p=>({x:(p.x-C.v.x)/C.v.k,y:(p.y-C.v.y)/C.v.k});
+  const endDrag=()=>{const n=C.dragNode;if(n){n.fx=null;n.fy=null;C.dragNode=null;C.sim.alphaTarget(0);C.sim.alpha(Math.max(C.sim.alpha(),.2))}};
   cv.addEventListener('pointerdown',e=>{
     if(e.pointerType==='mouse'&&e.button!==0)return;
     try{cv.setPointerCapture(e.pointerId)}catch(_){}
+    C.touch=e.pointerType!=='mouse';
     const p=pos(e);C.ptr.set(e.pointerId,{x:p.x,y:p.y,x0:p.x,y0:p.y,t0:performance.now()});
     C.anim=null;C.interacting=true;
-    if(C.ptr.size===1)C.gest={moved:false,wasPinch:false};
+    if(C.ptr.size===1)C.gest={moved:false,wasPinch:false,node:carteHitNode(p.x,p.y)};
     else if(C.ptr.size===2){
+      endDrag();
       const[a,b]=[...C.ptr.values()],mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
-      C.gest={moved:true,wasPinch:true,d0:Math.hypot(a.x-b.x,a.y-b.y)||1,k0:C.v.k,wx:(mx-C.v.x)/C.v.k,wy:(my-C.v.y)/C.v.k};
+      C.gest={moved:true,wasPinch:true,node:null,d0:Math.hypot(a.x-b.x,a.y-b.y)||1,k0:C.v.k,wx:(mx-C.v.x)/C.v.k,wy:(my-C.v.y)/C.v.k};
     }
     carteWake();
   });
   cv.addEventListener('pointermove',e=>{
-    const p=C.ptr.get(e.pointerId);if(!p)return;const np=pos(e),dx=np.x-p.x,dy=np.y-p.y;p.x=np.x;p.y=np.y;
+    const p=C.ptr.get(e.pointerId),np=pos(e);
+    if(!p){ // survol à la souris : mêmes effets que le tap
+      if(e.pointerType==='mouse'&&!C.sel&&!C.selLink){const h=carteHitNode(np.x,np.y);
+        if(h!==C.hover){C.hover=h;carteFocusCompute();cv.style.cursor=h?'pointer':'grab';carteDirty()}}
+      return;
+    }
+    const dx=np.x-p.x,dy=np.y-p.y;p.x=np.x;p.y=np.y;
     if(C.ptr.size===1){
-      if(!C.gest.moved&&Math.hypot(np.x-p.x0,np.y-p.y0)>7)C.gest.moved=true;
-      if(C.gest.moved){C.v.x+=dx;C.v.y+=dy}
+      if(!C.gest.moved&&Math.hypot(np.x-p.x0,np.y-p.y0)>(C.touch?8:4)){C.gest.moved=true;
+        if(C.gest.node){C.dragNode=C.gest.node;C.sim.alphaTarget(.25)}}
+      if(C.dragNode){const w=world(np);C.dragNode.fx=w.x;C.dragNode.fy=w.y;C.quadDirty=true}   // le nœud suit le doigt, la simulation se réajuste
+      else if(C.gest.moved){C.v.x+=dx;C.v.y+=dy;C.dirty=true}
     }else if(C.ptr.size>=2&&C.gest.wasPinch){
       const[a,b]=[...C.ptr.values()],d=Math.hypot(a.x-b.x,a.y-b.y),k=Math.max(K_MIN,Math.min(K_MAX,C.gest.k0*d/C.gest.d0)),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
-      C.v.k=k;C.v.x=mx-C.gest.wx*k;C.v.y=my-C.gest.wy*k;
+      C.v.k=k;C.v.x=mx-C.gest.wx*k;C.v.y=my-C.gest.wy*k;C.dirty=true;
     }
     carteWake();
   });
   const up=e=>{
     const p=C.ptr.get(e.pointerId);if(!p)return;C.ptr.delete(e.pointerId);
     if(C.ptr.size===0){
-      C.interacting=false;
+      C.interacting=false;endDrag();
       C.tapC=(e.type==='pointerup'&&!C.gest.moved&&!C.gest.wasPinch&&performance.now()-p.t0<600)?{x:p.x,y:p.y,t:performance.now()}:null;
     }
     carteWake();
   };
   cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
-  // le tap est traité au « click » : si on ouvrait la feuille au pointerup, le click fantôme tomberait sur l'overlay et la refermerait
+  // le tap est traité au « click » : ouvrir une feuille dès le pointerup laisserait le click fantôme la refermer aussitôt
   cv.addEventListener('click',()=>{const c=C.tapC;C.tapC=null;if(c&&performance.now()-c.t<800)carteTap(c.x,c.y)});
+  cv.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'&&C.hover&&!C.sel){C.hover=null;carteFocusCompute();carteDirty()}});
   cv.addEventListener('wheel',e=>{
-    e.preventDefault();const p=pos(e),k=Math.max(K_MIN,Math.min(K_MAX,C.v.k*Math.exp(-e.deltaY*.0015))),wx=(p.x-C.v.x)/C.v.k,wy=(p.y-C.v.y)/C.v.k;
-    C.v.k=k;C.v.x=p.x-wx*k;C.v.y=p.y-wy*k;carteWake();
+    e.preventDefault();const p=pos(e),k=Math.max(K_MIN,Math.min(K_MAX,C.v.k*Math.exp(-e.deltaY*(e.ctrlKey?.01:.0016)))),wx=(p.x-C.v.x)/C.v.k,wy=(p.y-C.v.y)/C.v.k;
+    C.anim=null;C.v.k=k;C.v.x=p.x-wx*k;C.v.y=p.y-wy*k;carteDirty();
   },{passive:false});
   const scr=document.getElementById('graph-screen');
   scr.addEventListener('touchmove',e=>{if(!e.target.closest('.carte-tools'))e.preventDefault()},{passive:false}); // aucun scroll de page pendant le drag
   ['gesturestart','gesturechange'].forEach(ev=>scr.addEventListener(ev,e=>e.preventDefault()));                      // pas de zoom de page Safari
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){if(C.raf){cancelAnimationFrame(C.raf);C.raf=0}}else carteWake()});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){if(C.raf){cancelAnimationFrame(C.raf);C.raf=0}}else carteDirty()});
   window.addEventListener('resize',()=>{if(C.active)carteLayout()});
   window.addEventListener('orientationchange',()=>setTimeout(()=>{if(C.active)carteLayout()},250));
 }
@@ -739,9 +800,9 @@ function carteLayout(){
   document.documentElement.style.setProperty('--nav-h',nav.offsetHeight+'px');   // l'écran s'arrête au-dessus de la nav (safe-area incluse)
   const r=document.getElementById('graph-screen').getBoundingClientRect();if(!r.width)return;
   C.dpr=Math.min(window.devicePixelRatio||1,2);C.W=r.width;C.H=r.height;
-  C.cv.width=Math.round(C.W*C.dpr);C.cv.height=Math.round(C.H*C.dpr);carteWake();
+  C.cv.width=Math.round(C.W*C.dpr);C.cv.height=Math.round(C.H*C.dpr);carteDirty();
 }
-function carteActivate(){const C=CARTE;carteInit();C.active=true;carteLayout();carteWake()}
+function carteActivate(){const C=CARTE;carteInit();C.active=true;carteLayout();carteDirty()}
 function carteDeactivate(){const C=CARTE;C.active=false;if(C.raf){cancelAnimationFrame(C.raf);C.raf=0}document.getElementById('carte-tools').classList.remove('on');document.getElementById('carte-gear').classList.remove('on')}
 
 /* — chargement — */
@@ -750,16 +811,17 @@ async function loadCarte(force){
   if(C.data&&!force&&Date.now()-C.at<120000)return;
   C.loading=true;if(!C.data)carteMsg('Chargement de la carte…');
   try{
+    await loadD3();
     const d=await(await fetch('/api/carte')).json();
     if(!d.success)throw new Error(d.error||'Erreur');
-    const first=!C.data;C.data=d;C.at=Date.now();carteBuild(d);
+    const first=!C.data;C.data=d;C.at=Date.now();
+    if(first)carteLoadSettings();
+    carteLayout();carteBuild(d);carteBuildTools();
     if(!d.notes.length)carteMsg('Aucune note pour le moment.');
     else if(d.groupes.length===1&&d.groupes[0].nom==='Non classé')carteMsg('Pas encore de groupes : ouvre ⚙ Outils puis « Générer les sous-thèmes ».');
     else carteMsg('');
-    if(first){carteLayout();carteFit(false)}
-    carteWake();
   }catch(e){
-    if(!C.data)carteMsg(`Impossible de charger la carte.<br><span class="error-btn" onclick="loadCarte(true)">Réessayer</span>`,true);
+    if(!C.data)carteMsg(`Impossible de charger la carte (${esc(e.message)}).<br><span class="error-btn" onclick="loadCarte(true)">Réessayer</span>`,true);
   }
   C.loading=false;
 }
